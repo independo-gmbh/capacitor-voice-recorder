@@ -12,6 +12,23 @@ on:
       - '**'
 
 jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    name: "Dependency Security Audit"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          run_install: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: 'pnpm'
+          cache-dependency-path: pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm audit --audit-level=low
+
   lint:
     runs-on: macos-15
     timeout-minutes: 30
@@ -195,6 +212,7 @@ jobs:
     timeout-minutes: 30
     name: "Build Plugin"
     needs:
+      - audit
       - verify-web
       - verify-ios
       - verify-android
