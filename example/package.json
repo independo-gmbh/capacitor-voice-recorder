@@ -7,6 +7,13 @@
     "capacitor",
     "mobile"
   ],
+  "devEngines": {
+    "runtime": {
+      "name": "node",
+      "version": ">=26.13.0",
+      "onFail": "error"
+    }
+  },
   "scripts": {
     "start": "vite",
     "build": "vite build",

@@ -15,6 +15,13 @@
   "description": "Capacitor plugin for voice recording",
   "version": "8.3.14-dev.4",
   "packageManager": "pnpm@11.8.0",
+  "devEngines": {
+    "runtime": {
+      "name": "node",
+      "version": ">=26.13.0",
+      "onFail": "error"
+    }
+  },
   "devDependencies": {
     "@capacitor/android": "catalog:",
     "@capacitor/core": "catalog:",
