@@ -185,7 +185,18 @@
         "npmPublish": true
       }
     ],
-    "@semantic-release/git",
+    [
+      "@semantic-release/git",
+      {
+        "assets": [
+          "CHANGELOG.md",
+          "package.json",
+          "package-lock.json",
+          "npm-shrinkwrap.json",
+          "README.md"
+        ]
+      }
+    ],
     [
       "@semantic-release/github",
       {
@@ -196,6 +207,7 @@
     [
       "@saithodev/semantic-release-backmerge",
       {
+        "clearWorkspace": true,
         "backmergeBranches": [
           {
             "from": "master",
