@@ -46,6 +46,8 @@ Add the following to your `Info.plist`:
 
 ### Requirements
 
+- Node.js >=26.13.0 for development and release tooling. CI uses the version in `.nvmrc`; run `nvm install` and
+  `nvm use` from the repository root to match it.
 - Capacitor 8+
 - iOS 15+
 - Android minSdk 24+; builds require Java 21 (recommended). `pnpm verify:android` requires a Java version supported
