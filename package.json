@@ -50,6 +50,7 @@
   "main": "dist/plugin.cjs.js",
   "files": [
     "android/src/main/",
+    "android/proguard-rules.pro",
     "android/build.gradle",
     "dist/",
     "IndependoCapacitorVoiceRecorder.podspec",
@@ -117,8 +118,8 @@
     }
   ],
   "peerDependencies": {
-    "@capacitor/core": ">=8.0.0",
-    "@capacitor/filesystem": ">=8.0.0"
+    "@capacitor/core": ">=9.0.0",
+    "@capacitor/filesystem": ">=9.0.0"
   },
   "module": "dist/esm/index.js"
 }
