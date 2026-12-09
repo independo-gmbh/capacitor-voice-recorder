@@ -26,6 +26,7 @@
     "@capacitor/android": "catalog:",
     "@capacitor/core": "catalog:",
     "@capacitor/docgen": "catalog:",
+    "@capacitor/filesystem": "^9.0.0",
     "@capacitor/ios": "catalog:",
     "@eslint/js": "10.0.1",
     "@ionic/prettier-config": "^4.0.0",
@@ -70,7 +71,7 @@
     "verify": "pnpm run verify:ios && pnpm run verify:android && pnpm run verify:web",
     "verify:android": "node scripts/verify-android.js",
     "verify:ios": "xcodebuild -scheme IndependoCapacitorVoiceRecorder -destination generic/platform=iOS",
-    "verify:web": "pnpm run build",
+    "verify:web": "pnpm run build && node scripts/check-consumer-types.js",
     "watch": "tsc --watch",
     "test": "pnpm run test:web && pnpm run test:android && pnpm run test:ios",
     "test:web": "jest",
@@ -86,9 +87,6 @@
     "fmt": "pnpm run eslint --fix"
   },
   "name": "@independo/capacitor-voice-recorder",
-  "dependencies": {
-    "capacitor-blob-writer": "^1.1.22"
-  },
   "swiftlint": "@ionic/swiftlint-config",
   "license": "MIT",
   "keywords": [
@@ -120,6 +118,11 @@
   "peerDependencies": {
     "@capacitor/core": ">=9.0.0",
     "@capacitor/filesystem": ">=9.0.0"
+  },
+  "peerDependenciesMeta": {
+    "@capacitor/filesystem": {
+      "optional": true
+    }
   },
   "module": "dist/esm/index.js"
 }

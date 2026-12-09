@@ -1,21 +1,18 @@
-import { Directory, Filesystem } from '@capacitor/filesystem';
-import write_blob from 'capacitor-blob-writer';
+import { Capacitor } from '@capacitor/core';
+import type { Directory } from '@capacitor/filesystem';
 
 import getBlobDuration from '../../src/platform/web/get-blob-duration';
 import { VoiceRecorderImpl } from '../../src/platform/web/VoiceRecorderImpl';
 
-jest.mock('capacitor-blob-writer', () => ({
-    __esModule: true,
-    default: jest.fn(async () => 'written'),
-}));
+const CACHE = 'CACHE' as Directory;
 
-jest.mock('@capacitor/filesystem', () => ({
-    __esModule: true,
-    Directory: { Cache: 'CACHE' },
-    Filesystem: {
-        getUri: jest.fn(async ({ path }: { path: string }) => ({ uri: `file:///cache/${path}` })),
-    },
-}));
+/** Stands in for the Filesystem plugin that an app registers by importing `@capacitor/filesystem`. */
+const createFakeFilesystem = () => ({
+    writeFile: jest.fn(async ({ path }: { path: string }) => ({ uri: `file:///cache/${path}` })),
+    getUri: jest.fn(async ({ path }: { path: string }) => ({ uri: `file:///cache/${path}` })),
+});
+
+const pluginRegistry = (): Record<string, unknown> => (Capacitor as unknown as { Plugins: Record<string, unknown> }).Plugins;
 
 jest.mock('../../src/platform/web/get-blob-duration', () => ({
     __esModule: true,
@@ -371,8 +368,11 @@ describe('VoiceRecorderImpl recording flow', () => {
     const originalPermissions = (navigator as any).permissions;
     const originalAudioContext = (window as any).AudioContext;
     let canPlayTypeSpy: jest.SpyInstance | undefined;
+    let filesystem: ReturnType<typeof createFakeFilesystem>;
 
     beforeEach(() => {
+        filesystem = createFakeFilesystem();
+        pluginRegistry().Filesystem = filesystem;
         (global as any).MediaRecorder = MockMediaRecorder as any;
         (global as any).FileReader = MockFileReader;
         (window as any).AudioContext = MockAudioContext;
@@ -400,6 +400,7 @@ describe('VoiceRecorderImpl recording flow', () => {
         setNavigatorPermissions(originalPermissions);
         canPlayTypeSpy?.mockRestore();
         canPlayTypeSpy = undefined;
+        delete pluginRegistry().Filesystem;
         jest.restoreAllMocks();
     });
 
@@ -426,10 +427,56 @@ describe('VoiceRecorderImpl recording flow', () => {
         expect(await recorder.getCurrentStatus()).toEqual({ status: 'NONE' });
     });
 
+    it('records to base64 without Filesystem available', async () => {
+        delete pluginRegistry().Filesystem;
+        const recorder = new VoiceRecorderImpl();
+
+        await recorder.startRecording();
+        const data = await recorder.stopRecording();
+
+        expect(data.value.recordDataBase64).toBe('BASE64_DATA');
+    });
+
+    it('rejects startRecording with FAILED_TO_RECORD when directory is set but Filesystem is not available', async () => {
+        delete pluginRegistry().Filesystem;
+        const getUserMedia = jest.fn().mockResolvedValue(createMockStream());
+        setNavigatorMediaDevices({ getUserMedia });
+        const recorder = new VoiceRecorderImpl();
+
+        await expect(recorder.startRecording({ directory: CACHE })).rejects.toMatchObject({
+            message: 'FAILED_TO_RECORD',
+            code: 'FAILED_TO_RECORD',
+        });
+        expect(getUserMedia).not.toHaveBeenCalled();
+        expect(await recorder.getCurrentStatus()).toEqual({ status: 'NONE' });
+    });
+
+    it('writes the recording blob with Filesystem.writeFile when a directory is set', async () => {
+        const recorder = new VoiceRecorderImpl();
+
+        await recorder.startRecording({ directory: CACHE, subDirectory: 'voice' });
+        const data = await recorder.stopRecording();
+
+        expect(filesystem.writeFile).toHaveBeenCalledTimes(1);
+        const options = filesystem.writeFile.mock.calls[0][0] as unknown as {
+            data: Blob;
+            directory: string;
+            path: string;
+            recursive: boolean;
+        };
+        expect(options.data).toBeInstanceOf(Blob);
+        expect(options.data.size).toBe(new Blob(['data']).size);
+        expect(options.directory).toBe('CACHE');
+        expect(options.path).toMatch(/^voice\/recording-\d+\.aac$/);
+        expect(options.recursive).toBe(true);
+        expect(filesystem.getUri).toHaveBeenCalledWith({ directory: 'CACHE', path: options.path });
+        expect(data.value.uri).toBe(`file:///cache/${options.path}`);
+    });
+
     it('returns only the uri when recording to a directory', async () => {
         const recorder = new VoiceRecorderImpl();
 
-        await recorder.startRecording({ directory: Directory.Cache, subDirectory: 'voice' });
+        await recorder.startRecording({ directory: CACHE, subDirectory: 'voice' });
         const data = await recorder.stopRecording();
 
         expect(data.value.uri).toMatch(/^file:\/\/\/cache\/voice\/recording-\d+\.aac$/);
@@ -506,10 +553,10 @@ describe('VoiceRecorderImpl recording flow', () => {
 
     it('rejects with FAILED_TO_FETCH_RECORDING when writing the file fails', async () => {
         const cause = new Error('QuotaExceededError');
-        (write_blob as jest.Mock).mockRejectedValueOnce(cause);
+        filesystem.writeFile.mockRejectedValueOnce(cause);
         const recorder = new VoiceRecorderImpl();
 
-        await recorder.startRecording({ directory: Directory.Cache });
+        await recorder.startRecording({ directory: CACHE });
 
         await expect(recorder.stopRecording()).rejects.toMatchObject({
             message: 'FAILED_TO_FETCH_RECORDING',
@@ -520,10 +567,10 @@ describe('VoiceRecorderImpl recording flow', () => {
     });
 
     it('rejects with FAILED_TO_FETCH_RECORDING when the uri lookup fails', async () => {
-        (Filesystem.getUri as jest.Mock).mockRejectedValueOnce(new Error('getUri failed'));
+        filesystem.getUri.mockRejectedValueOnce(new Error('getUri failed'));
         const recorder = new VoiceRecorderImpl();
 
-        await recorder.startRecording({ directory: Directory.Cache });
+        await recorder.startRecording({ directory: CACHE });
 
         await expect(recorder.stopRecording()).rejects.toMatchObject({
             message: 'FAILED_TO_FETCH_RECORDING',

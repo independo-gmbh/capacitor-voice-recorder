@@ -1,5 +1,5 @@
-import {Filesystem} from '@capacitor/filesystem';
-import write_blob from 'capacitor-blob-writer';
+import {Capacitor} from '@capacitor/core';
+import type {Directory, FilesystemPlugin} from '@capacitor/filesystem';
 
 import type {
     Base64String,
@@ -130,6 +130,10 @@ export class VoiceRecorderImpl {
     public async startRecording(options?: RecordingOptions): Promise<GenericResponse> {
         if (this.mediaRecorder != null) {
             throw alreadyRecordingError();
+        }
+        if (options?.directory && VoiceRecorderImpl.getFilesystem() == null) {
+            // Without the Filesystem plugin the recording could not be written at stop; fail before recording.
+            throw failedToRecordError();
         }
         const deviceCanRecord = await VoiceRecorderImpl.canDeviceVoiceRecord(options);
         if (!deviceCanRecord.value) {
@@ -359,15 +363,20 @@ export class VoiceRecorderImpl {
                         const subDirectory = options.subDirectory?.match(/^\/?(.+[^/])\/?$/)?.[1] ?? '';
                         const path = `${subDirectory}/recording-${new Date().getTime()}${POSSIBLE_MIME_TYPES[mt]}`;
 
-                        await write_blob({
-                            blob: blobVoiceRecording,
-                            directory: options.directory,
-                            fast_mode: true,
+                        const filesystem = VoiceRecorderImpl.getFilesystem();
+                        if (filesystem == null) {
+                            throw new Error('The Filesystem plugin is no longer registered.');
+                        }
+                        // RecordingDirectory holds the same string values as the Filesystem Directory enum.
+                        const directory = options.directory as Directory;
+                        await filesystem.writeFile({
                             path,
+                            directory,
+                            data: blobVoiceRecording,
                             recursive: true,
                         });
 
-                        const {uri} = await Filesystem.getUri({directory: options.directory, path});
+                        const {uri} = await filesystem.getUri({directory, path});
                         payload = {uri};
                     } else {
                         payload = {recordDataBase64: await VoiceRecorderImpl.blobToBase64(blobVoiceRecording)};
@@ -394,6 +403,16 @@ export class VoiceRecorderImpl {
             this.mediaRecorder.start();
         });
         return successResponse();
+    }
+
+    /**
+     * Returns the Filesystem plugin if the app registered it by importing `@capacitor/filesystem`.
+     * The plugin reads Capacitor's registry instead of importing the package, so apps that never
+     * record to a directory do not need to install it.
+     */
+    private static getFilesystem(): FilesystemPlugin | undefined {
+        const plugins = (Capacitor as unknown as {Plugins?: Record<string, unknown>}).Plugins;
+        return plugins?.Filesystem as FilesystemPlugin | undefined;
     }
 
     /** Handles failures from getUserMedia. */
