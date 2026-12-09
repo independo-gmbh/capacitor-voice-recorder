@@ -76,14 +76,33 @@ This plugin supports both CocoaPods and Swift Package Manager (SPM) on iOS.
 
 ### Migrating from 8.x
 
-Version 9 changes only the toolchain and packaging. The recording API, the response shape and the error codes are
-unchanged.
+Version 9 moves to Capacitor 9 and makes the normalized response and error contract the only behavior.
 
 - Upgrade your app to Capacitor 9 first ([Capacitor 9 update guide](https://capacitorjs.com/docs/updating/9-0)).
 - Raise your app to the new minimums: iOS 16, Android minSdk 26 and compileSdk 37.
 - CocoaPods and SPM apps are both still supported.
 - R8-minified release builds (the Capacitor 9 default) need no extra keep rules for this plugin. Capacitor's own
   consumer rules keep the plugin bridge, and CI verifies this on a minified release build of the example app.
+- The `responseFormat` plugin option is removed. A configured value is ignored; every platform now behaves like
+  `responseFormat: 'normalized'` did in 8.x.
+- `stopRecording()` returns exactly one of `uri` (when `directory` was set) or `recordDataBase64` (otherwise). The other
+  field is absent, not an empty string or `null`. In TypeScript, `RecordingData.value` is now the union
+  `Base64RecordingValue | UriRecordingValue`. Narrow it with an `undefined` check (`'uri' in value` does not narrow,
+  because both variants declare both keys):
+
+  ```typescript
+  const {value} = await VoiceRecorder.stopRecording();
+  if (value.uri !== undefined) {
+      // UriRecordingValue: value.uri is a string
+  } else {
+      // Base64RecordingValue: value.recordDataBase64 is a string
+  }
+  ```
+- On iOS, `uri` is now a `file://` URI instead of a plain file path. `Capacitor.convertFileSrc` accepts both.
+- Errors carry `error.code` on every platform, and `error.message` equals `error.code`. On Android and iOS, the message
+  for `DEVICE_CANNOT_VOICE_RECORD` changes from `CANNOT_RECORD_ON_THIS_PHONE` to `DEVICE_CANNOT_VOICE_RECORD`. Match on
+  `error.code`; the exported `VoiceRecorderErrorCode` type lists every code.
+- `NOT_SUPPORTED_OS_VERSION` is removed. With the Android minSdk 26, pause and resume are always supported.
 - Apps that must stay on Capacitor 8 can stay on the 8.x release line.
 
 ## Quick start
@@ -218,7 +237,8 @@ If the function `startRecording` has not been called beforehand, the promise wil
 If the recording has been stopped immediately after it has been started, the promise will reject with `EMPTY_RECORDING`.
 In a case of unknown error, the promise will reject with `FAILED_TO_FETCH_RECORDING`.
 On iOS, if a recording interrupted by the system cannot be merged, the promise will reject with `FAILED_TO_MERGE_RECORDING`.
-In case of success, the promise resolves to <a href="#recordingdata">RecordingData</a> containing the recording in base-64, the duration of the recording in milliseconds, and the MIME type.
+In case of success, the promise resolves to <a href="#recordingdata">RecordingData</a> with the duration in milliseconds, the MIME type, the file extension,
+and either `uri` (when <a href="#recordingoptions">`RecordingOptions.directory`</a> was set) or `recordDataBase64` (otherwise).
 
 **Returns:** <code>Promise&lt;<a href="#recordingdata">RecordingData</a>&gt;</code>
 
@@ -234,7 +254,6 @@ pauseRecording() => Promise<GenericResponse>
 Pauses the ongoing audio recording.
 If the recording has not started yet, the promise will reject with an error code `RECORDING_HAS_NOT_STARTED`.
 On success, the promise will resolve to { value: true } if the pause was successful or { value: false } if the recording is already paused.
-On certain mobile OS versions, this function is not supported and will reject with `NOT_SUPPORTED_OS_VERSION`.
 
 **Returns:** <code>Promise&lt;<a href="#genericresponse">GenericResponse</a>&gt;</code>
 
@@ -250,7 +269,6 @@ resumeRecording() => Promise<GenericResponse>
 Resumes a paused or interrupted audio recording.
 If the recording has not started yet, the promise will reject with an error code `RECORDING_HAS_NOT_STARTED`.
 On success, the promise will resolve to { value: true } if the resume was successful or { value: false } if the recording is already running.
-On certain mobile OS versions, this function is not supported and will reject with `NOT_SUPPORTED_OS_VERSION`.
 
 **Returns:** <code>Promise&lt;<a href="#genericresponse">GenericResponse</a>&gt;</code>
 
@@ -372,9 +390,35 @@ Can be used to specify options for the recording.
 
 Interface representing the data of a recording.
 
-| Prop        | Type                                                                                                                  | Description                                 |
-| ----------- | --------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
-| **`value`** | <code>{ recordDataBase64: string; msDuration: number; mimeType: string; fileExtension: string; uri?: string; }</code> | The value containing the recording details. |
+| Prop        | Type                                                      | Description                                                                                                                 |
+| ----------- | --------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| **`value`** | <code><a href="#recordingvalue">RecordingValue</a></code> | The value containing the recording details. It holds exactly one of `recordDataBase64` or `uri`. The other field is absent. |
+
+
+#### Base64RecordingValue
+
+Recording details returned when no `directory` was set: the audio is inline as base64.
+
+| Prop                   | Type                                                  | Description                                                                                            |
+| ---------------------- | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| **`recordDataBase64`** | <code><a href="#base64string">Base64String</a></code> | The recorded data as a Base64 encoded string.                                                          |
+| **`uri`**              |                                                       | Not present when the recording is returned as base64.                                                  |
+| **`msDuration`**       | <code>number</code>                                   | The duration of the recording in milliseconds.                                                         |
+| **`mimeType`**         | <code>string</code>                                   | The MIME type of the recorded file.                                                                    |
+| **`fileExtension`**    | <code>string</code>                                   | The recorded file extension / format without a leading dot (for example: `m4a`, `aac`, `mp3`, `webm`). |
+
+
+#### UriRecordingValue
+
+Recording details returned when a `directory` was set: the audio was written to a file.
+
+| Prop                   | Type                | Description                                                                                                                                            |
+| ---------------------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **`uri`**              | <code>string</code> | The URI of the recording file. On iOS and Android this is a `file://` URI; pass it through `Capacitor.convertFileSrc` before using it in the web view. |
+| **`recordDataBase64`** |                     | Not present when the recording is returned as a file.                                                                                                  |
+| **`msDuration`**       | <code>number</code> | The duration of the recording in milliseconds.                                                                                                         |
+| **`mimeType`**         | <code>string</code> | The MIME type of the recorded file.                                                                                                                    |
+| **`fileExtension`**    | <code>string</code> | The recorded file extension / format without a leading dot (for example: `m4a`, `aac`, `mp3`, `webm`).                                                 |
 
 
 #### CurrentRecordingStatus
@@ -403,6 +447,13 @@ Interface representing the current input amplitude.
 
 
 ### Type Aliases
+
+
+#### RecordingValue
+
+Recording details. Contains `uri` when <a href="#recordingoptions">`RecordingOptions.directory`</a> was set, otherwise `recordDataBase64`.
+
+<code><a href="#base64recordingvalue">Base64RecordingValue</a> | <a href="#urirecordingvalue">UriRecordingValue</a></code>
 
 
 #### Base64String
@@ -481,7 +532,8 @@ When you set `RecordingOptions.directory`, recordings are written to the Capacit
 returns a `uri`. This avoids large base64 payloads and is recommended for long recordings. When `directory` is not set,
 the data is returned in `recordDataBase64`.
 
-When a `uri` is present, `recordDataBase64` may be empty or omitted, so prefer `uri` when available.
+The result holds exactly one of the two: when `uri` is present, `recordDataBase64` is omitted, and the other way round.
+On iOS and Android, `uri` is a `file://` URI.
 
 ```typescript
 import {Directory} from '@capacitor/filesystem';
@@ -509,8 +561,8 @@ recording only and does not perform format conversion.
 
 ## Playback
 
-To play a recording, prefer `uri` when available. On native platforms, pass it through
-`Capacitor.convertFileSrc` before using it in the web view.
+To play a recording, use `uri` when it is present, otherwise `recordDataBase64`. On native platforms, pass `uri`
+through `Capacitor.convertFileSrc` before using it in the web view.
 
 ```typescript
 import {Capacitor} from '@capacitor/core';
@@ -529,8 +581,21 @@ audioRef.load();
 
 ### Common error codes
 
-The plugin rejects with error codes; check `error.code` (native) or `error.message` (web). Not all codes apply to every
-platform.
+The plugin rejects with an error whose `error.code` is one of the codes below, on every platform. `error.message` equals
+`error.code`. The exported `VoiceRecorderErrorCode` type lists every code. Not all codes apply to every platform.
+
+```typescript
+import type {VoiceRecorderErrorCode} from '@independo/capacitor-voice-recorder';
+
+try {
+    await VoiceRecorder.startRecording();
+} catch (error) {
+    const code = (error as {code?: VoiceRecorderErrorCode}).code;
+    if (code === 'MISSING_PERMISSION') {
+        // ask the user to grant microphone access
+    }
+}
+```
 
 | Code                                | Platform(s)       | Typical cause                                                                   |
 |-------------------------------------|-------------------|---------------------------------------------------------------------------------|
@@ -543,7 +608,6 @@ platform.
 | `FAILED_TO_FETCH_RECORDING`         | iOS, Android, Web | The recording could not be read back.                                           |
 | `FAILED_TO_MERGE_RECORDING`         | iOS               | Interrupted recording segments failed to merge.                                 |
 | `MICROPHONE_BEING_USED`             | Android           | The microphone is busy or held by another app.                                  |
-| `NOT_SUPPORTED_OS_VERSION`          | Android           | Pause/resume is not supported on the current OS version.                        |
 | `COULD_NOT_QUERY_PERMISSION_STATUS` | Web               | Permissions API is unavailable.                                                 |
 
 ## Origins and credit

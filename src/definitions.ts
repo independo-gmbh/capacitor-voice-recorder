@@ -42,31 +42,85 @@ export interface RecordingOptions {
 export interface RecordingData {
     /**
      * The value containing the recording details.
+     *
+     * It holds exactly one of `recordDataBase64` or `uri`. The other field is absent.
      */
-    value: {
-        /**
-         * The recorded data as a Base64 encoded string.
-         */
-        recordDataBase64: Base64String;
-        /**
-         * The duration of the recording in milliseconds.
-         */
-        msDuration: number;
-        /**
-         * The MIME type of the recorded file.
-         */
-        mimeType: string;
-        /**
-         * The recorded file extension / format without a leading dot (for example: `m4a`, `aac`, `mp3`, `webm`).
-         */
-        fileExtension: string;
-
-        /**
-         * The URI of the recording file.
-         */
-        uri?: string;
-    };
+    value: RecordingValue;
 }
+
+/**
+ * Recording details. Contains `uri` when `RecordingOptions.directory` was set, otherwise `recordDataBase64`.
+ */
+export type RecordingValue = Base64RecordingValue | UriRecordingValue;
+
+/**
+ * Recording details returned when no `directory` was set: the audio is inline as base64.
+ */
+export interface Base64RecordingValue {
+    /**
+     * The recorded data as a Base64 encoded string.
+     */
+    recordDataBase64: Base64String;
+    /**
+     * Not present when the recording is returned as base64.
+     */
+    uri?: never;
+    /**
+     * The duration of the recording in milliseconds.
+     */
+    msDuration: number;
+    /**
+     * The MIME type of the recorded file.
+     */
+    mimeType: string;
+    /**
+     * The recorded file extension / format without a leading dot (for example: `m4a`, `aac`, `mp3`, `webm`).
+     */
+    fileExtension: string;
+}
+
+/**
+ * Recording details returned when a `directory` was set: the audio was written to a file.
+ */
+export interface UriRecordingValue {
+    /**
+     * The URI of the recording file. On iOS and Android this is a `file://` URI;
+     * pass it through `Capacitor.convertFileSrc` before using it in the web view.
+     */
+    uri: string;
+    /**
+     * Not present when the recording is returned as a file.
+     */
+    recordDataBase64?: never;
+    /**
+     * The duration of the recording in milliseconds.
+     */
+    msDuration: number;
+    /**
+     * The MIME type of the recorded file.
+     */
+    mimeType: string;
+    /**
+     * The recorded file extension / format without a leading dot (for example: `m4a`, `aac`, `mp3`, `webm`).
+     */
+    fileExtension: string;
+}
+
+/**
+ * Error codes the plugin rejects with. On every platform, the rejected error has
+ * `error.code` set to one of these values, and `error.message` equals `error.code`.
+ */
+export type VoiceRecorderErrorCode =
+    | 'MISSING_PERMISSION'
+    | 'ALREADY_RECORDING'
+    | 'MICROPHONE_BEING_USED'
+    | 'DEVICE_CANNOT_VOICE_RECORD'
+    | 'FAILED_TO_RECORD'
+    | 'EMPTY_RECORDING'
+    | 'RECORDING_HAS_NOT_STARTED'
+    | 'FAILED_TO_FETCH_RECORDING'
+    | 'FAILED_TO_MERGE_RECORDING'
+    | 'COULD_NOT_QUERY_PERMISSION_STATUS';
 
 /**
  * Interface representing a generic response with a boolean value.
@@ -160,7 +214,8 @@ export interface VoiceRecorderPlugin {
      * If the recording has been stopped immediately after it has been started, the promise will reject with `EMPTY_RECORDING`.
      * In a case of unknown error, the promise will reject with `FAILED_TO_FETCH_RECORDING`.
      * On iOS, if a recording interrupted by the system cannot be merged, the promise will reject with `FAILED_TO_MERGE_RECORDING`.
-     * In case of success, the promise resolves to RecordingData containing the recording in base-64, the duration of the recording in milliseconds, and the MIME type.
+     * In case of success, the promise resolves to RecordingData with the duration in milliseconds, the MIME type, the file extension,
+     * and either `uri` (when `RecordingOptions.directory` was set) or `recordDataBase64` (otherwise).
      * @returns A promise that resolves to RecordingData.
      * @throws Error with one of the specified error codes if the recording cannot be stopped.
      */
@@ -170,7 +225,6 @@ export interface VoiceRecorderPlugin {
      * Pauses the ongoing audio recording.
      * If the recording has not started yet, the promise will reject with an error code `RECORDING_HAS_NOT_STARTED`.
      * On success, the promise will resolve to { value: true } if the pause was successful or { value: false } if the recording is already paused.
-     * On certain mobile OS versions, this function is not supported and will reject with `NOT_SUPPORTED_OS_VERSION`.
      * @returns A promise that resolves to a GenericResponse.
      * @throws Error with one of the specified error codes if the recording cannot be paused.
      */
@@ -180,7 +234,6 @@ export interface VoiceRecorderPlugin {
      * Resumes a paused or interrupted audio recording.
      * If the recording has not started yet, the promise will reject with an error code `RECORDING_HAS_NOT_STARTED`.
      * On success, the promise will resolve to { value: true } if the resume was successful or { value: false } if the recording is already running.
-     * On certain mobile OS versions, this function is not supported and will reject with `NOT_SUPPORTED_OS_VERSION`.
      * @returns A promise that resolves to a GenericResponse.
      * @throws Error with one of the specified error codes if the recording cannot be resumed.
      */

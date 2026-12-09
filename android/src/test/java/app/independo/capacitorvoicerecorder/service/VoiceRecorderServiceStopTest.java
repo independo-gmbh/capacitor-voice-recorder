@@ -98,6 +98,22 @@ public class VoiceRecorderServiceStopTest {
     }
 
     @Test
+    public void stopRecordingThrowsWhenBase64IsEmptyString() throws Exception {
+        VoiceRecorderServiceFixtures.FakePlatform platform = VoiceRecorderServiceFixtures.createPlatform();
+        platform.base64Payload = "";
+        platform.durationMs = 1200;
+        VoiceRecorderService service = VoiceRecorderServiceFixtures.createService(platform, () -> true);
+
+        service.startRecording(new RecordOptions(null, null), () -> {}, () -> {});
+        VoiceRecorderServiceException exception = assertThrows(
+            VoiceRecorderServiceException.class,
+            service::stopRecording
+        );
+
+        assertEquals(ErrorCodes.EMPTY_RECORDING, exception.getCode());
+    }
+
+    @Test
     public void stopRecordingThrowsWhenDurationIsInvalid() throws Exception {
         VoiceRecorderServiceFixtures.FakePlatform platform = VoiceRecorderServiceFixtures.createPlatform();
         platform.base64Payload = "BASE64";

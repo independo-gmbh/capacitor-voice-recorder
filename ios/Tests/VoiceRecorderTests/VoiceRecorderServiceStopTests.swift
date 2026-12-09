@@ -174,6 +174,33 @@ final class VoiceRecorderServiceStopTests: XCTestCase {
         wait(for: [expectation], timeout: 1)
     }
 
+    func testStopRecordingFailsWhenBase64IsEmptyString() throws {
+        let platform = VoiceRecorderServiceFixtures.FakePlatform()
+        platform.base64Payload = ""
+        let recorder = VoiceRecorderServiceFixtures.FakeRecorder()
+        let service = VoiceRecorderServiceFixtures.makeService(
+            platform: platform,
+            recorder: recorder,
+            permissionGranted: true
+        )
+
+        try service.startRecording(options: RecordOptions(directory: nil, subDirectory: nil),
+                                   onInterruptionBegan: {},
+                                   onInterruptionEnded: {})
+
+        let expectation = XCTestExpectation(description: "stopRecording")
+        service.stopRecording { result in
+            switch result {
+            case .failure(let error):
+                XCTAssertEqual(error.code, ErrorCodes.emptyRecording)
+            case .success:
+                XCTFail("Expected stopRecording to fail for an empty base64 payload")
+            }
+            expectation.fulfill()
+        }
+        wait(for: [expectation], timeout: 1)
+    }
+
     func testStopRecordingFailsWhenDurationInvalid() throws {
         let platform = VoiceRecorderServiceFixtures.FakePlatform()
         platform.durationMs = -1

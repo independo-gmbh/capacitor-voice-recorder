@@ -7,7 +7,6 @@ import app.independo.capacitorvoicerecorder.core.CurrentRecordingStatus;
 import app.independo.capacitorvoicerecorder.core.ErrorCodes;
 import app.independo.capacitorvoicerecorder.core.RecordData;
 import app.independo.capacitorvoicerecorder.core.RecordOptions;
-import app.independo.capacitorvoicerecorder.platform.NotSupportedOsVersion;
 import java.io.File;
 
 /** Service layer that orchestrates recording operations. */
@@ -93,7 +92,9 @@ public class VoiceRecorderService {
 
             int duration = platform.getDurationMs(recordedFile);
             RecordData recordData = new RecordData(recordDataBase64, duration, "audio/aac", "aac", uri);
-            if ((recordDataBase64 == null && uri == null) || recordData.getMsDuration() < 0) {
+            boolean hasBase64 = recordDataBase64 != null && !recordDataBase64.isEmpty();
+            boolean hasUri = uri != null && !uri.isEmpty();
+            if ((!hasBase64 && !hasUri) || recordData.getMsDuration() < 0) {
                 throw new VoiceRecorderServiceException(ErrorCodes.EMPTY_RECORDING);
             }
 
@@ -115,11 +116,7 @@ public class VoiceRecorderService {
         if (recorder == null) {
             throw new VoiceRecorderServiceException(ErrorCodes.RECORDING_HAS_NOT_STARTED);
         }
-        try {
-            return recorder.pauseRecording();
-        } catch (NotSupportedOsVersion exception) {
-            throw new VoiceRecorderServiceException(ErrorCodes.NOT_SUPPORTED_OS_VERSION, exception);
-        }
+        return recorder.pauseRecording();
     }
 
     /** Resumes a paused recording session. */
@@ -127,11 +124,7 @@ public class VoiceRecorderService {
         if (recorder == null) {
             throw new VoiceRecorderServiceException(ErrorCodes.RECORDING_HAS_NOT_STARTED);
         }
-        try {
-            return recorder.resumeRecording();
-        } catch (NotSupportedOsVersion exception) {
-            throw new VoiceRecorderServiceException(ErrorCodes.NOT_SUPPORTED_OS_VERSION, exception);
-        }
+        return recorder.resumeRecording();
     }
 
     /** Returns the current recording status. */

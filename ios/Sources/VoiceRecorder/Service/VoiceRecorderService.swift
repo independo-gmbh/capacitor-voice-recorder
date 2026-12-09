@@ -99,7 +99,7 @@ final class VoiceRecorderService {
             )
 
             self.recorder = nil
-            if (sendDataAsBase64 && recordData.recordDataBase64 == nil) || recordData.msDuration < 0 {
+            if (sendDataAsBase64 && (recordData.recordDataBase64 ?? "").isEmpty) || recordData.msDuration < 0 {
                 completion(.failure(VoiceRecorderServiceError(code: ErrorCodes.emptyRecording)))
             } else {
                 completion(.success(recordData))

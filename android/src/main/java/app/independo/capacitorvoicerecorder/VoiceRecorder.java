@@ -4,11 +4,8 @@ import android.Manifest;
 import app.independo.capacitorvoicerecorder.adapters.PermissionChecker;
 import app.independo.capacitorvoicerecorder.adapters.RecordDataMapper;
 import app.independo.capacitorvoicerecorder.adapters.RecorderPlatform;
-import app.independo.capacitorvoicerecorder.core.ErrorCodes;
-import app.independo.capacitorvoicerecorder.core.Messages;
 import app.independo.capacitorvoicerecorder.core.RecordData;
 import app.independo.capacitorvoicerecorder.core.RecordOptions;
-import app.independo.capacitorvoicerecorder.core.ResponseFormat;
 import app.independo.capacitorvoicerecorder.core.ResponseGenerator;
 import app.independo.capacitorvoicerecorder.platform.DefaultRecorderPlatform;
 import app.independo.capacitorvoicerecorder.service.VoiceRecorderService;
@@ -32,13 +29,10 @@ public class VoiceRecorder extends Plugin {
     static final String RECORD_AUDIO_ALIAS = "voice recording";
     /** Service layer that owns recording flows and validation. */
     private VoiceRecorderService service;
-    /** Response format derived from plugin configuration. */
-    private ResponseFormat responseFormat;
 
     @Override
     public void load() {
         super.load();
-        responseFormat = ResponseFormat.fromConfig(getConfig());
         RecorderPlatform platform = new DefaultRecorderPlatform(getContext());
         PermissionChecker permissionChecker = this::doesUserGaveAudioRecordingPermission;
         service = new VoiceRecorderService(platform, permissionChecker);
@@ -86,7 +80,7 @@ public class VoiceRecorder extends Plugin {
             );
             call.resolve(ResponseGenerator.successResponse());
         } catch (VoiceRecorderServiceException exp) {
-            call.reject(toLegacyMessage(exp.getCode()), exp.getCode(), exp);
+            call.reject(exp.getCode(), exp.getCode(), exp);
         }
     }
 
@@ -95,13 +89,9 @@ public class VoiceRecorder extends Plugin {
     public void stopRecording(PluginCall call) {
         try {
             RecordData recordData = service.stopRecording();
-            if (responseFormat == ResponseFormat.NORMALIZED) {
-                call.resolve(ResponseGenerator.dataResponse(RecordDataMapper.toNormalizedJSObject(recordData)));
-            } else {
-                call.resolve(ResponseGenerator.dataResponse(RecordDataMapper.toLegacyJSObject(recordData)));
-            }
+            call.resolve(ResponseGenerator.dataResponse(RecordDataMapper.toJSObject(recordData)));
         } catch (VoiceRecorderServiceException exp) {
-            call.reject(toLegacyMessage(exp.getCode()), exp.getCode(), exp);
+            call.reject(exp.getCode(), exp.getCode(), exp);
         }
     }
 
@@ -111,7 +101,7 @@ public class VoiceRecorder extends Plugin {
         try {
             call.resolve(ResponseGenerator.fromBoolean(service.pauseRecording()));
         } catch (VoiceRecorderServiceException exception) {
-            call.reject(toLegacyMessage(exception.getCode()), exception.getCode(), exception);
+            call.reject(exception.getCode(), exception.getCode(), exception);
         }
     }
 
@@ -121,7 +111,7 @@ public class VoiceRecorder extends Plugin {
         try {
             call.resolve(ResponseGenerator.fromBoolean(service.resumeRecording()));
         } catch (VoiceRecorderServiceException exception) {
-            call.reject(toLegacyMessage(exception.getCode()), exception.getCode(), exception);
+            call.reject(exception.getCode(), exception.getCode(), exception);
         }
     }
 
@@ -140,13 +130,5 @@ public class VoiceRecorder extends Plugin {
     /** Checks whether the app has the RECORD_AUDIO permission. */
     private boolean doesUserGaveAudioRecordingPermission() {
         return getPermissionState(VoiceRecorder.RECORD_AUDIO_ALIAS).equals(PermissionState.GRANTED);
-    }
-
-    /** Maps canonical error codes back to legacy error messages. */
-    private String toLegacyMessage(String canonicalCode) {
-        if (ErrorCodes.DEVICE_CANNOT_VOICE_RECORD.equals(canonicalCode)) {
-            return Messages.CANNOT_RECORD_ON_THIS_PHONE;
-        }
-        return canonicalCode;
     }
 }

@@ -1,17 +1,20 @@
-import type { RecordingData } from '../definitions';
+import type { RecordingData, RecordingValue } from '../definitions';
+import { emptyRecordingError } from '../platform/web/predefined-web-responses';
 
-/** Normalizes recording payloads into a stable contract shape. */
+/**
+ * Normalizes recording payloads into the contract shape: exactly one of `uri` or
+ * `recordDataBase64`, never an empty string. `uri` wins when both are present.
+ * Throws `EMPTY_RECORDING` when the platform returned neither.
+ */
 export const normalizeRecordingData = (data: RecordingData): RecordingData => {
     const { recordDataBase64, uri, msDuration, mimeType, fileExtension } = data.value;
-    const normalizedValue: Record<string, unknown> = { msDuration, mimeType, fileExtension };
-    const trimmedUri = typeof uri === 'string' && uri.length > 0 ? uri : undefined;
-    const trimmedBase64 = typeof recordDataBase64 === 'string' && recordDataBase64.length > 0 ? recordDataBase64 : undefined;
-
-    if (trimmedUri) {
-        normalizedValue.uri = trimmedUri;
-    } else if (trimmedBase64) {
-        normalizedValue.recordDataBase64 = trimmedBase64;
+    let value: RecordingValue;
+    if (typeof uri === 'string' && uri.length > 0) {
+        value = { uri, msDuration, mimeType, fileExtension };
+    } else if (typeof recordDataBase64 === 'string' && recordDataBase64.length > 0) {
+        value = { recordDataBase64, msDuration, mimeType, fileExtension };
+    } else {
+        throw emptyRecordingError();
     }
-
-    return { value: normalizedValue } as RecordingData;
+    return { value };
 };

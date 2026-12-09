@@ -1,12 +1,12 @@
-import { attachCanonicalErrorCode } from '../core/error-codes';
+import { toCanonicalError } from '../core/error-codes';
 import { normalizeRecordingData } from '../core/recording-contract';
-import type { ResponseFormat } from '../core/response-format';
 import type {
     CurrentAmplitude,
     CurrentRecordingStatus,
     GenericResponse,
     RecordingData,
     RecordingOptions,
+    VoiceRecorderErrorCode,
 } from '../definitions';
 
 /** Platform abstraction used by the service layer. */
@@ -31,78 +31,73 @@ export interface VoiceRecorderPlatform {
     getCurrentAmplitude(): Promise<CurrentAmplitude>;
 }
 
-/** Orchestrates platform calls and normalizes responses when requested. */
+/**
+ * Orchestrates platform calls and enforces the plugin contract: normalized recording payloads,
+ * and rejections that always carry a canonical `code` equal to `message`.
+ */
 export class VoiceRecorderService {
-    /** Selected response format derived from plugin config. */
-    private readonly responseFormat: ResponseFormat;
     /** Platform adapter that performs the actual recording work. */
     private readonly platform: VoiceRecorderPlatform;
 
-    public constructor(platform: VoiceRecorderPlatform, responseFormat: ResponseFormat) {
+    public constructor(platform: VoiceRecorderPlatform) {
         this.platform = platform;
-        this.responseFormat = responseFormat;
     }
 
     /** Checks whether the device can record audio. */
     public canDeviceVoiceRecord(): Promise<GenericResponse> {
-        return this.execute(() => this.platform.canDeviceVoiceRecord());
+        return this.execute('DEVICE_CANNOT_VOICE_RECORD', () => this.platform.canDeviceVoiceRecord());
     }
 
     /** Returns whether microphone permission is currently granted. */
     public hasAudioRecordingPermission(): Promise<GenericResponse> {
-        return this.execute(() => this.platform.hasAudioRecordingPermission());
+        return this.execute('COULD_NOT_QUERY_PERMISSION_STATUS', () => this.platform.hasAudioRecordingPermission());
     }
 
     /** Requests microphone permission from the user. */
     public requestAudioRecordingPermission(): Promise<GenericResponse> {
-        return this.execute(() => this.platform.requestAudioRecordingPermission());
+        return this.execute('COULD_NOT_QUERY_PERMISSION_STATUS', () => this.platform.requestAudioRecordingPermission());
     }
 
     /** Starts a recording session. */
     public startRecording(options?: RecordingOptions): Promise<GenericResponse> {
-        return this.execute(() => this.platform.startRecording(options));
+        return this.execute('FAILED_TO_RECORD', () => this.platform.startRecording(options));
     }
 
-    /** Stops the recording session and formats the payload if needed. */
+    /** Stops the recording session and returns the normalized payload. */
     public async stopRecording(): Promise<RecordingData> {
-        return this.execute(async () => {
-            const data = await this.platform.stopRecording();
-            if (this.responseFormat === 'normalized') {
-                return normalizeRecordingData(data);
-            }
-            return data;
-        });
+        return this.execute('FAILED_TO_FETCH_RECORDING', async () => normalizeRecordingData(await this.platform.stopRecording()));
     }
 
     /** Pauses the recording session when supported. */
     public pauseRecording(): Promise<GenericResponse> {
-        return this.execute(() => this.platform.pauseRecording());
+        return this.execute('FAILED_TO_RECORD', () => this.platform.pauseRecording());
     }
 
     /** Resumes a paused recording session when supported. */
     public resumeRecording(): Promise<GenericResponse> {
-        return this.execute(() => this.platform.resumeRecording());
+        return this.execute('FAILED_TO_RECORD', () => this.platform.resumeRecording());
     }
 
     /** Returns the current recording state. */
     public getCurrentStatus(): Promise<CurrentRecordingStatus> {
-        return this.execute(() => this.platform.getCurrentStatus());
+        return this.execute('FAILED_TO_RECORD', () => this.platform.getCurrentStatus());
     }
 
     /** Returns the current input amplitude. */
     public getCurrentAmplitude(): Promise<CurrentAmplitude> {
-        return this.execute(() => this.platform.getCurrentAmplitude());
+        return this.execute('FAILED_TO_RECORD', () => this.platform.getCurrentAmplitude());
     }
 
-    /** Wraps calls to apply canonical error codes when requested. */
-    private async execute<T>(fn: () => Promise<T>): Promise<T> {
+    /**
+     * Runs a platform call and turns every failure, including a synchronous throw, into a rejection
+     * with a canonical code. Canonical errors pass through unchanged; anything else becomes `fallback`
+     * with the original error as `cause`.
+     */
+    private async execute<T>(fallback: VoiceRecorderErrorCode, fn: () => Promise<T>): Promise<T> {
         try {
             return await fn();
         } catch (error) {
-            if (this.responseFormat === 'normalized') {
-                attachCanonicalErrorCode(error);
-            }
-            throw error;
+            throw toCanonicalError(error, fallback);
         }
     }
 }

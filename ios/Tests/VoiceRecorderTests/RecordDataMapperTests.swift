@@ -2,52 +2,40 @@ import XCTest
 @testable import VoiceRecorder
 
 final class RecordDataMapperTests: XCTestCase {
-    func testLegacyDictionaryUsesEmptyStrings() {
-        let recordData = RecordData(recordDataBase64: nil, mimeType: "audio/aac", fileExtension: "aac", msDuration: 500, uri: nil)
-
-        let payload = RecordDataMapper.toLegacyDictionary(recordData)
-
-        XCTAssertEqual(payload["recordDataBase64"] as? String, "")
-        XCTAssertEqual(payload["mimeType"] as? String, "audio/aac")
-        XCTAssertEqual(payload["fileExtension"] as? String, "aac")
-        XCTAssertEqual(payload["msDuration"] as? Int, 500)
-        XCTAssertEqual(payload["uri"] as? String, "")
-    }
-
-    func testNormalizedPrefersUriAndNormalizesFilePath() {
+    func testPrefersUriAndNormalizesFilePath() {
         let recordData = RecordData(recordDataBase64: "BASE64", mimeType: "audio/aac", fileExtension: "aac", msDuration: 500, uri: "/tmp/recording.aac")
 
-        let payload = RecordDataMapper.toNormalizedDictionary(recordData)
+        let payload = RecordDataMapper.toDictionary(recordData)
 
         XCTAssertEqual(payload["uri"] as? String, "file:///tmp/recording.aac")
         XCTAssertEqual(payload["fileExtension"] as? String, "aac")
         XCTAssertNil(payload["recordDataBase64"])
     }
 
-    func testNormalizedKeepsFileScheme() {
+    func testKeepsFileScheme() {
         let recordData = RecordData(recordDataBase64: "BASE64", mimeType: "audio/aac", fileExtension: "aac", msDuration: 500, uri: "file:///tmp/recording.aac")
 
-        let payload = RecordDataMapper.toNormalizedDictionary(recordData)
+        let payload = RecordDataMapper.toDictionary(recordData)
 
         XCTAssertEqual(payload["uri"] as? String, "file:///tmp/recording.aac")
         XCTAssertEqual(payload["fileExtension"] as? String, "aac")
         XCTAssertNil(payload["recordDataBase64"])
     }
 
-    func testNormalizedUsesBase64WhenUriMissing() {
+    func testUsesBase64WhenUriMissing() {
         let recordData = RecordData(recordDataBase64: "BASE64", mimeType: "audio/aac", fileExtension: "aac", msDuration: 500, uri: nil)
 
-        let payload = RecordDataMapper.toNormalizedDictionary(recordData)
+        let payload = RecordDataMapper.toDictionary(recordData)
 
         XCTAssertEqual(payload["recordDataBase64"] as? String, "BASE64")
         XCTAssertEqual(payload["fileExtension"] as? String, "aac")
         XCTAssertNil(payload["uri"])
     }
 
-    func testNormalizedOmitsEmptyBase64() {
+    func testOmitsEmptyBase64() {
         let recordData = RecordData(recordDataBase64: "", mimeType: "audio/aac", fileExtension: "aac", msDuration: 500, uri: nil)
 
-        let payload = RecordDataMapper.toNormalizedDictionary(recordData)
+        let payload = RecordDataMapper.toDictionary(recordData)
 
         XCTAssertNil(payload["recordDataBase64"])
         XCTAssertEqual(payload["fileExtension"] as? String, "aac")
