@@ -99,6 +99,20 @@ describe('VoiceRecorderService', () => {
         });
     });
 
+    it('rejects with EMPTY_RECORDING when the platform returns neither uri nor base64', async () => {
+        const platform = createPlatform({
+            stopRecording: jest.fn().mockResolvedValue({
+                value: { recordDataBase64: '', msDuration: 42, mimeType: 'audio/webm', fileExtension: 'webm' },
+            }),
+        });
+        const service = new VoiceRecorderService(platform);
+
+        await expect(service.stopRecording()).rejects.toMatchObject({
+            message: 'EMPTY_RECORDING',
+            code: 'EMPTY_RECORDING',
+        });
+    });
+
     it('passes platform errors through unchanged', async () => {
         const error = Object.assign(new Error('MISSING_PERMISSION'), { code: 'MISSING_PERMISSION' });
         const platform = createPlatform({

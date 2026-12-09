@@ -87,7 +87,17 @@ Version 9 moves to Capacitor 9 and makes the normalized response and error contr
   `responseFormat: 'normalized'` did in 8.x.
 - `stopRecording()` returns exactly one of `uri` (when `directory` was set) or `recordDataBase64` (otherwise). The other
   field is absent, not an empty string or `null`. In TypeScript, `RecordingData.value` is now the union
-  `Base64RecordingValue | UriRecordingValue`, so check which field is present before using it.
+  `Base64RecordingValue | UriRecordingValue`. Narrow it with an `undefined` check (`'uri' in value` does not narrow,
+  because both variants declare both keys):
+
+  ```typescript
+  const {value} = await VoiceRecorder.stopRecording();
+  if (value.uri !== undefined) {
+      // UriRecordingValue: value.uri is a string
+  } else {
+      // Base64RecordingValue: value.recordDataBase64 is a string
+  }
+  ```
 - On iOS, `uri` is now a `file://` URI instead of a plain file path. `Capacitor.convertFileSrc` accepts both.
 - Errors carry `error.code` on every platform, and `error.message` equals `error.code`. On Android and iOS, the message
   for `DEVICE_CANNOT_VOICE_RECORD` changes from `CANNOT_RECORD_ON_THIS_PHONE` to `DEVICE_CANNOT_VOICE_RECORD`. Match on
