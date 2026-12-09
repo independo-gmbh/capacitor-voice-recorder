@@ -218,7 +218,8 @@ If the function `startRecording` has not been called beforehand, the promise wil
 If the recording has been stopped immediately after it has been started, the promise will reject with `EMPTY_RECORDING`.
 In a case of unknown error, the promise will reject with `FAILED_TO_FETCH_RECORDING`.
 On iOS, if a recording interrupted by the system cannot be merged, the promise will reject with `FAILED_TO_MERGE_RECORDING`.
-In case of success, the promise resolves to <a href="#recordingdata">RecordingData</a> containing the recording in base-64, the duration of the recording in milliseconds, and the MIME type.
+In case of success, the promise resolves to <a href="#recordingdata">RecordingData</a> with the duration in milliseconds, the MIME type, the file extension,
+and either `uri` (when <a href="#recordingoptions">`RecordingOptions.directory`</a> was set) or `recordDataBase64` (otherwise).
 
 **Returns:** <code>Promise&lt;<a href="#recordingdata">RecordingData</a>&gt;</code>
 
@@ -234,7 +235,6 @@ pauseRecording() => Promise<GenericResponse>
 Pauses the ongoing audio recording.
 If the recording has not started yet, the promise will reject with an error code `RECORDING_HAS_NOT_STARTED`.
 On success, the promise will resolve to { value: true } if the pause was successful or { value: false } if the recording is already paused.
-On certain mobile OS versions, this function is not supported and will reject with `NOT_SUPPORTED_OS_VERSION`.
 
 **Returns:** <code>Promise&lt;<a href="#genericresponse">GenericResponse</a>&gt;</code>
 
@@ -250,7 +250,6 @@ resumeRecording() => Promise<GenericResponse>
 Resumes a paused or interrupted audio recording.
 If the recording has not started yet, the promise will reject with an error code `RECORDING_HAS_NOT_STARTED`.
 On success, the promise will resolve to { value: true } if the resume was successful or { value: false } if the recording is already running.
-On certain mobile OS versions, this function is not supported and will reject with `NOT_SUPPORTED_OS_VERSION`.
 
 **Returns:** <code>Promise&lt;<a href="#genericresponse">GenericResponse</a>&gt;</code>
 
@@ -372,9 +371,35 @@ Can be used to specify options for the recording.
 
 Interface representing the data of a recording.
 
-| Prop        | Type                                                                                                                  | Description                                 |
-| ----------- | --------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
-| **`value`** | <code>{ recordDataBase64: string; msDuration: number; mimeType: string; fileExtension: string; uri?: string; }</code> | The value containing the recording details. |
+| Prop        | Type                                                      | Description                                                                                                                 |
+| ----------- | --------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| **`value`** | <code><a href="#recordingvalue">RecordingValue</a></code> | The value containing the recording details. It holds exactly one of `recordDataBase64` or `uri`. The other field is absent. |
+
+
+#### Base64RecordingValue
+
+Recording details returned when no `directory` was set: the audio is inline as base64.
+
+| Prop                   | Type                                                  | Description                                                                                            |
+| ---------------------- | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| **`recordDataBase64`** | <code><a href="#base64string">Base64String</a></code> | The recorded data as a Base64 encoded string.                                                          |
+| **`uri`**              |                                                       | Not present when the recording is returned as base64.                                                  |
+| **`msDuration`**       | <code>number</code>                                   | The duration of the recording in milliseconds.                                                         |
+| **`mimeType`**         | <code>string</code>                                   | The MIME type of the recorded file.                                                                    |
+| **`fileExtension`**    | <code>string</code>                                   | The recorded file extension / format without a leading dot (for example: `m4a`, `aac`, `mp3`, `webm`). |
+
+
+#### UriRecordingValue
+
+Recording details returned when a `directory` was set: the audio was written to a file.
+
+| Prop                   | Type                | Description                                                                                                                                            |
+| ---------------------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **`uri`**              | <code>string</code> | The URI of the recording file. On iOS and Android this is a `file://` URI; pass it through `Capacitor.convertFileSrc` before using it in the web view. |
+| **`recordDataBase64`** |                     | Not present when the recording is returned as a file.                                                                                                  |
+| **`msDuration`**       | <code>number</code> | The duration of the recording in milliseconds.                                                                                                         |
+| **`mimeType`**         | <code>string</code> | The MIME type of the recorded file.                                                                                                                    |
+| **`fileExtension`**    | <code>string</code> | The recorded file extension / format without a leading dot (for example: `m4a`, `aac`, `mp3`, `webm`).                                                 |
 
 
 #### CurrentRecordingStatus
@@ -403,6 +428,13 @@ Interface representing the current input amplitude.
 
 
 ### Type Aliases
+
+
+#### RecordingValue
+
+Recording details. Contains `uri` when <a href="#recordingoptions">`RecordingOptions.directory`</a> was set, otherwise `recordDataBase64`.
+
+<code><a href="#base64recordingvalue">Base64RecordingValue</a> | <a href="#urirecordingvalue">UriRecordingValue</a></code>
 
 
 #### Base64String

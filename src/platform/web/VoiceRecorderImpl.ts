@@ -164,8 +164,8 @@ export class VoiceRecorderImpl {
 
     /** Returns whether the browser has microphone permission. */
     public static async hasAudioRecordingPermission(): Promise<GenericResponse> {
-        // Safari does not support navigator.permissions.query
-        if (!navigator.permissions.query) {
+        // Safari does not support navigator.permissions.query, and some WebViews have no navigator.permissions
+        if (!navigator.permissions?.query) {
             if (navigator.mediaDevices !== undefined) {
                 return navigator.mediaDevices
                     .getUserMedia({audio: true})
@@ -174,6 +174,7 @@ export class VoiceRecorderImpl {
                         throw couldNotQueryPermissionStatusError();
                     });
             }
+            throw couldNotQueryPermissionStatusError();
         }
         return navigator.permissions
             .query({name: 'microphone' as any})
@@ -351,37 +352,43 @@ export class VoiceRecorderImpl {
                     return;
                 }
 
-                let uri: string | undefined = undefined;
-                let recordDataBase64 = '';
-                const fileExtension = (POSSIBLE_MIME_TYPES[mimeType] ?? '').replace(/^\./, '');
-                if (options?.directory) {
-                    const subDirectory = options.subDirectory?.match(/^\/?(.+[^/])\/?$/)?.[1] ?? '';
-                    const path = `${subDirectory}/recording-${new Date().getTime()}${POSSIBLE_MIME_TYPES[mt]}`;
+                try {
+                    const fileExtension = (POSSIBLE_MIME_TYPES[mimeType] ?? '').replace(/^\./, '');
+                    let payload: { uri: string } | { recordDataBase64: Base64String };
+                    if (options?.directory) {
+                        const subDirectory = options.subDirectory?.match(/^\/?(.+[^/])\/?$/)?.[1] ?? '';
+                        const path = `${subDirectory}/recording-${new Date().getTime()}${POSSIBLE_MIME_TYPES[mt]}`;
 
-                    await write_blob({
-                        blob: blobVoiceRecording,
-                        directory: options.directory,
-                        fast_mode: true,
-                        path,
-                        recursive: true,
-                    });
+                        await write_blob({
+                            blob: blobVoiceRecording,
+                            directory: options.directory,
+                            fast_mode: true,
+                            path,
+                            recursive: true,
+                        });
 
-                    ({uri} = await Filesystem.getUri({directory: options.directory, path}));
-                } else {
-                    recordDataBase64 = await VoiceRecorderImpl.blobToBase64(blobVoiceRecording);
-                }
-
-                const recordingDuration = await getBlobDuration(blobVoiceRecording);
-                this.prepareInstanceForNextOperation();
-                resolve({
-                    value: {
-                        recordDataBase64,
-                        mimeType: mt,
-                        fileExtension,
-                        msDuration: recordingDuration * 1000,
-                        uri
+                        const {uri} = await Filesystem.getUri({directory: options.directory, path});
+                        payload = {uri};
+                    } else {
+                        payload = {recordDataBase64: await VoiceRecorderImpl.blobToBase64(blobVoiceRecording)};
                     }
-                });
+
+                    const recordingDuration = await getBlobDuration(blobVoiceRecording);
+                    this.prepareInstanceForNextOperation();
+                    resolve({
+                        value: {
+                            ...payload,
+                            mimeType: mt,
+                            fileExtension,
+                            msDuration: recordingDuration * 1000,
+                        }
+                    });
+                } catch (error) {
+                    // Writing the file, looking up its uri or reading the duration failed: settle the
+                    // pending result instead of leaving stopRecording() hanging.
+                    this.prepareInstanceForNextOperation();
+                    reject(failedToFetchRecordingError(error));
+                }
             };
             this.mediaRecorder.ondataavailable = (event: any) => this.chunks.push(event.data);
             this.mediaRecorder.start();

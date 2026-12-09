@@ -1,17 +1,14 @@
-import type { RecordingData } from '../definitions';
+import type { RecordingData, RecordingValue } from '../definitions';
 
-/** Normalizes recording payloads into a stable contract shape. */
+/**
+ * Normalizes recording payloads into the contract shape: exactly one of `uri` or
+ * `recordDataBase64`, never an empty string. `uri` wins when both are present.
+ */
 export const normalizeRecordingData = (data: RecordingData): RecordingData => {
     const { recordDataBase64, uri, msDuration, mimeType, fileExtension } = data.value;
-    const normalizedValue: Record<string, unknown> = { msDuration, mimeType, fileExtension };
-    const trimmedUri = typeof uri === 'string' && uri.length > 0 ? uri : undefined;
-    const trimmedBase64 = typeof recordDataBase64 === 'string' && recordDataBase64.length > 0 ? recordDataBase64 : undefined;
-
-    if (trimmedUri) {
-        normalizedValue.uri = trimmedUri;
-    } else if (trimmedBase64) {
-        normalizedValue.recordDataBase64 = trimmedBase64;
-    }
-
-    return { value: normalizedValue } as RecordingData;
+    const value: RecordingValue =
+        typeof uri === 'string' && uri.length > 0
+            ? { uri, msDuration, mimeType, fileExtension }
+            : { recordDataBase64: recordDataBase64 ?? '', msDuration, mimeType, fileExtension };
+    return { value };
 };

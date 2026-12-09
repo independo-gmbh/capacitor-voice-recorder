@@ -1,4 +1,21 @@
+import { Directory, Filesystem } from '@capacitor/filesystem';
+import write_blob from 'capacitor-blob-writer';
+
+import getBlobDuration from '../../src/platform/web/get-blob-duration';
 import { VoiceRecorderImpl } from '../../src/platform/web/VoiceRecorderImpl';
+
+jest.mock('capacitor-blob-writer', () => ({
+    __esModule: true,
+    default: jest.fn(async () => 'written'),
+}));
+
+jest.mock('@capacitor/filesystem', () => ({
+    __esModule: true,
+    Directory: { Cache: 'CACHE' },
+    Filesystem: {
+        getUri: jest.fn(async ({ path }: { path: string }) => ({ uri: `file:///cache/${path}` })),
+    },
+}));
 
 jest.mock('../../src/platform/web/get-blob-duration', () => ({
     __esModule: true,
@@ -265,6 +282,24 @@ describe('VoiceRecorderImpl permissions', () => {
         expect(result).toEqual({ value: true });
     });
 
+    it('falls back to getUserMedia when navigator.permissions is absent', async () => {
+        const getUserMedia = jest.fn().mockResolvedValue({});
+        setNavigatorPermissions(undefined);
+        setNavigatorMediaDevices({ getUserMedia });
+
+        await expect(VoiceRecorderImpl.hasAudioRecordingPermission()).resolves.toEqual({ value: true });
+    });
+
+    it('rejects with COULD_NOT_QUERY_PERMISSION_STATUS when the permissions API and mediaDevices are absent', async () => {
+        setNavigatorPermissions(undefined);
+        setNavigatorMediaDevices(undefined);
+
+        await expect(VoiceRecorderImpl.hasAudioRecordingPermission()).rejects.toMatchObject({
+            message: 'COULD_NOT_QUERY_PERMISSION_STATUS',
+            code: 'COULD_NOT_QUERY_PERMISSION_STATUS',
+        });
+    });
+
     it('throws a permission error when getUserMedia fails in fallback', async () => {
         const getUserMedia = jest.fn().mockRejectedValue(new Error('nope'));
         setNavigatorPermissions({});
@@ -386,9 +421,22 @@ describe('VoiceRecorderImpl recording flow', () => {
         expect(data.value.mimeType).toBe('audio/aac');
         expect(data.value.fileExtension).toBe('aac');
         expect(data.value.msDuration).toBe(1500);
-        expect(data.value.uri).toBeUndefined();
+        expect('uri' in data.value).toBe(false);
 
         expect(await recorder.getCurrentStatus()).toEqual({ status: 'NONE' });
+    });
+
+    it('returns only the uri when recording to a directory', async () => {
+        const recorder = new VoiceRecorderImpl();
+
+        await recorder.startRecording({ directory: Directory.Cache, subDirectory: 'voice' });
+        const data = await recorder.stopRecording();
+
+        expect(data.value.uri).toMatch(/^file:\/\/\/cache\/voice\/recording-\d+\.aac$/);
+        expect('recordDataBase64' in data.value).toBe(false);
+        expect(data.value.mimeType).toBe('audio/aac');
+        expect(data.value.fileExtension).toBe('aac');
+        expect(data.value.msDuration).toBe(1500);
     });
 
     it('returns normalized current amplitude while recording and zero otherwise', async () => {
@@ -456,15 +504,54 @@ describe('VoiceRecorderImpl recording flow', () => {
         expect(mockCloseAudioContext).toHaveBeenCalled();
     });
 
+    it('rejects with FAILED_TO_FETCH_RECORDING when writing the file fails', async () => {
+        const cause = new Error('QuotaExceededError');
+        (write_blob as jest.Mock).mockRejectedValueOnce(cause);
+        const recorder = new VoiceRecorderImpl();
+
+        await recorder.startRecording({ directory: Directory.Cache });
+
+        await expect(recorder.stopRecording()).rejects.toMatchObject({
+            message: 'FAILED_TO_FETCH_RECORDING',
+            code: 'FAILED_TO_FETCH_RECORDING',
+            cause,
+        });
+        expect(await recorder.getCurrentStatus()).toEqual({ status: 'NONE' });
+    });
+
+    it('rejects with FAILED_TO_FETCH_RECORDING when the uri lookup fails', async () => {
+        (Filesystem.getUri as jest.Mock).mockRejectedValueOnce(new Error('getUri failed'));
+        const recorder = new VoiceRecorderImpl();
+
+        await recorder.startRecording({ directory: Directory.Cache });
+
+        await expect(recorder.stopRecording()).rejects.toMatchObject({
+            message: 'FAILED_TO_FETCH_RECORDING',
+            code: 'FAILED_TO_FETCH_RECORDING',
+        });
+    });
+
+    it('rejects with FAILED_TO_FETCH_RECORDING when the duration cannot be read', async () => {
+        (getBlobDuration as jest.Mock).mockRejectedValueOnce(new Error('decode failed'));
+        const recorder = new VoiceRecorderImpl();
+
+        await recorder.startRecording();
+
+        await expect(recorder.stopRecording()).rejects.toMatchObject({
+            message: 'FAILED_TO_FETCH_RECORDING',
+            code: 'FAILED_TO_FETCH_RECORDING',
+        });
+    });
+
     it('throws when starting while already recording', async () => {
         const recorder = new VoiceRecorderImpl();
         await recorder.startRecording();
-        await expect(recorder.startRecording()).rejects.toThrow('ALREADY_RECORDING');
+        await expect(recorder.startRecording()).rejects.toMatchObject({ message: 'ALREADY_RECORDING', code: 'ALREADY_RECORDING' });
     });
 
     it('throws when stopping without an active recording', async () => {
         const recorder = new VoiceRecorderImpl();
-        await expect(recorder.stopRecording()).rejects.toThrow('RECORDING_HAS_NOT_STARTED');
+        await expect(recorder.stopRecording()).rejects.toMatchObject({ message: 'RECORDING_HAS_NOT_STARTED', code: 'RECORDING_HAS_NOT_STARTED' });
     });
 
     it('throws when device cannot record', async () => {
@@ -473,7 +560,7 @@ describe('VoiceRecorderImpl recording flow', () => {
             .mockResolvedValue({ value: false });
         const recorder = new VoiceRecorderImpl();
 
-        await expect(recorder.startRecording()).rejects.toThrow('DEVICE_CANNOT_VOICE_RECORD');
+        await expect(recorder.startRecording()).rejects.toMatchObject({ message: 'DEVICE_CANNOT_VOICE_RECORD', code: 'DEVICE_CANNOT_VOICE_RECORD' });
 
         canRecordSpy.mockRestore();
     });
@@ -487,7 +574,7 @@ describe('VoiceRecorderImpl recording flow', () => {
             .mockResolvedValue({ value: false });
         const recorder = new VoiceRecorderImpl();
 
-        await expect(recorder.startRecording()).rejects.toThrow('MISSING_PERMISSION');
+        await expect(recorder.startRecording()).rejects.toMatchObject({ message: 'MISSING_PERMISSION', code: 'MISSING_PERMISSION' });
 
         canRecordSpy.mockRestore();
         hasPermissionSpy.mockRestore();
@@ -497,6 +584,6 @@ describe('VoiceRecorderImpl recording flow', () => {
         setNavigatorMediaDevices({ getUserMedia: jest.fn().mockRejectedValue(new Error('nope')) });
         const recorder = new VoiceRecorderImpl();
 
-        await expect(recorder.startRecording()).rejects.toThrow('FAILED_TO_RECORD');
+        await expect(recorder.startRecording()).rejects.toMatchObject({ message: 'FAILED_TO_RECORD', code: 'FAILED_TO_RECORD' });
     });
 });
