@@ -63,8 +63,8 @@ jobs:
           distribution: 'zulu'
           cache: 'gradle'
       - uses: android-actions/setup-android@v4
-      - name: Install Android SDK 36 packages
-        run: sdkmanager "platforms;android-36" "build-tools;36.0.0" "platform-tools"
+      - name: Install Android SDK 37 packages
+        run: sdkmanager "platforms;android-37.0" "build-tools;37.0.0" "platform-tools"
       - run: pnpm install --frozen-lockfile
       - run: pnpm run test:android:coverage
       - name: Upload Android coverage
@@ -78,13 +78,13 @@ jobs:
           verbose: false
 
   ios-tests:
-    runs-on: macos-15
+    runs-on: xcode-27
     timeout-minutes: 45
     name: "iOS Coverage"
     env:
       CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
     steps:
-      - run: sudo xcode-select --switch /Applications/Xcode_16.4.app
+      - run: xcodebuild -version
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
         with:
