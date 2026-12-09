@@ -29,10 +29,12 @@ public class VoiceRecorder: CAPPlugin, CAPBridgedPlugin {
     private var service: VoiceRecorderService?
     /// Permission requester used by the bridge.
     private var permissionRequester: PermissionRequester = { completion in
+        // TODO(capacitor-ios-17): replace with AVAudioApplication.requestRecordPermission(completionHandler:) once the Capacitor iOS minimum is 17.
         AVAudioSession.sharedInstance().requestRecordPermission(completion)
     }
     /// Permission status provider used by the bridge.
     private var permissionStatusProvider: PermissionStatusProvider = {
+        // TODO(capacitor-ios-17): replace with AVAudioApplication.shared.recordPermission once the Capacitor iOS minimum is 17.
         AVAudioSession.sharedInstance().recordPermission
     }
 
@@ -119,13 +121,8 @@ public class VoiceRecorder: CAPPlugin, CAPBridgedPlugin {
             return
         }
 
-        service.stopRecording { [weak self] result in
+        service.stopRecording { result in
             DispatchQueue.main.async {
-                guard let self = self else {
-                    call.reject(ErrorCodes.failedToFetchRecording, ErrorCodes.failedToFetchRecording)
-                    return
-                }
-
                 switch result {
                 case .success(let recordData):
                     call.resolve(ResponseGenerator.dataResponse(RecordDataMapper.toDictionary(recordData)))

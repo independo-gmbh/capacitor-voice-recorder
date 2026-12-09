@@ -24,10 +24,14 @@ final class DefaultRecorderPlatform: RecorderPlatform {
 
     /// Returns the file duration in milliseconds, or -1 on failure.
     func getDurationMs(_ filePath: URL?) -> Int {
-        guard let filePath = filePath else {
+        // AVAudioFile reads the length from the file header synchronously. AVURLAsset.duration is
+        // deprecated, and its replacement `load(.duration)` is async, but callers need the value synchronously.
+        guard let filePath = filePath,
+              let file = try? AVAudioFile(forReading: filePath),
+              file.processingFormat.sampleRate > 0 else {
             return -1
         }
 
-        return Int(CMTimeGetSeconds(AVURLAsset(url: filePath).duration) * 1000)
+        return Int(Double(file.length) / file.processingFormat.sampleRate * 1000)
     }
 }

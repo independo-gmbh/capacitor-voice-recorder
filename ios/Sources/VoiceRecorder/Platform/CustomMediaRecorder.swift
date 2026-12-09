@@ -295,130 +295,26 @@ class CustomMediaRecorder: RecorderAdapter {
             return
         }
 
-        let basePathWithoutExtension = baseAudioFilePath.deletingPathExtension()
-        let mergedFilePath = basePathWithoutExtension.appendingPathExtension(m4aFileExtension)
+        let mergedFilePath = baseAudioFilePath.deletingPathExtension().appendingPathExtension(m4aFileExtension)
         let segmentURLs = audioFileSegments
-        let keys = ["tracks", "duration"]
-        let dispatchGroup = DispatchGroup()
-        let syncQueue = DispatchQueue(label: "CustomMediaRecorder.assetSyncQueue")
-        var loadedAssets = Array<AVURLAsset?>(repeating: nil, count: segmentURLs.count)
-        var loadFailed = false
 
-        for (index, segmentURL) in segmentURLs.enumerated() {
-            let asset = AVURLAsset(url: segmentURL)
-            dispatchGroup.enter()
-            asset.loadValuesAsynchronously(forKeys: keys) {
-                var assetIsValid = true
-                for key in keys {
-                    var error: NSError?
-                    if asset.statusOfValue(forKey: key, error: &error) != .loaded {
-                        assetIsValid = false
-                        break
-                    }
-                }
-                syncQueue.async {
-                    if assetIsValid {
-                        loadedAssets[index] = asset
-                    } else {
-                        loadFailed = true
-                    }
-                    dispatchGroup.leave()
-                }
-            }
-        }
-
-        dispatchGroup.notify(queue: DispatchQueue.global(qos: .userInitiated)) { [weak self] in
-            guard let self = self else {
+        AudioSegmentMerger.merge(
+            segments: segmentURLs,
+            into: mergedFilePath,
+            tempDirectory: getDirectoryToSaveAudioFile()
+        ) { [weak self] success in
+            guard success, let self = self else {
                 completion(false)
                 return
             }
 
-            var assets: [AVURLAsset] = []
-            var didFail = false
-            syncQueue.sync {
-                if loadFailed || loadedAssets.contains(where: { $0 == nil }) {
-                    didFail = true
-                } else {
-                    assets = loadedAssets.compactMap { $0 }
+            for segmentURL in segmentURLs where segmentURL != mergedFilePath {
+                if FileManager.default.fileExists(atPath: segmentURL.path) {
+                    try? FileManager.default.removeItem(at: segmentURL)
                 }
             }
-
-            if didFail || assets.count != segmentURLs.count {
-                completion(false)
-                return
-            }
-
-            let composition = AVMutableComposition()
-            guard let compositionAudioTrack = composition.addMutableTrack(
-                withMediaType: .audio,
-                preferredTrackID: kCMPersistentTrackID_Invalid
-            ) else {
-                completion(false)
-                return
-            }
-
-            var insertTime = CMTime.zero
-
-            for asset in assets {
-                guard let assetTrack = asset.tracks(withMediaType: .audio).first else {
-                    completion(false)
-                    return
-                }
-
-                do {
-                    let timeRange = CMTimeRange(start: .zero, duration: asset.duration)
-                    try compositionAudioTrack.insertTimeRange(timeRange, of: assetTrack, at: insertTime)
-                    insertTime = CMTimeAdd(insertTime, asset.duration)
-                } catch {
-                    completion(false)
-                    return
-                }
-            }
-
-            guard let exportSession = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetAppleM4A) else {
-                completion(false)
-                return
-            }
-
-            let tempDirectory = self.getDirectoryToSaveAudioFile()
-            let tempPath = tempDirectory.appendingPathComponent(
-                "temp-merged-\(Int(Date().timeIntervalSince1970 * 1000)).\(m4aFileExtension)"
-            )
-
-            exportSession.outputURL = tempPath
-            exportSession.outputFileType = .m4a
-
-            exportSession.exportAsynchronously {
-                guard exportSession.status == .completed else {
-                    completion(false)
-                    return
-                }
-
-                if !FileManager.default.fileExists(atPath: tempPath.path) {
-                    completion(false)
-                    return
-                }
-
-                do {
-                    if FileManager.default.fileExists(atPath: mergedFilePath.path) {
-                        try FileManager.default.removeItem(at: mergedFilePath)
-                    }
-                    try FileManager.default.moveItem(at: tempPath, to: mergedFilePath)
-
-                    for segmentURL in self.audioFileSegments {
-                        if segmentURL != mergedFilePath && FileManager.default.fileExists(atPath: segmentURL.path) {
-                            try? FileManager.default.removeItem(at: segmentURL)
-                        }
-                    }
-                    self.baseAudioFilePath = mergedFilePath
-                    completion(true)
-                } catch {
-                    if FileManager.default.fileExists(atPath: tempPath.path) {
-                        try? FileManager.default.removeItem(at: tempPath)
-                    }
-                    completion(false)
-                }
-            }
+            self.baseAudioFilePath = mergedFilePath
+            completion(true)
         }
     }
 
