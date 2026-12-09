@@ -76,14 +76,23 @@ This plugin supports both CocoaPods and Swift Package Manager (SPM) on iOS.
 
 ### Migrating from 8.x
 
-Version 9 changes only the toolchain and packaging. The recording API, the response shape and the error codes are
-unchanged.
+Version 9 moves to Capacitor 9 and makes the normalized response and error contract the only behavior.
 
 - Upgrade your app to Capacitor 9 first ([Capacitor 9 update guide](https://capacitorjs.com/docs/updating/9-0)).
 - Raise your app to the new minimums: iOS 16, Android minSdk 26 and compileSdk 37.
 - CocoaPods and SPM apps are both still supported.
 - R8-minified release builds (the Capacitor 9 default) need no extra keep rules for this plugin. Capacitor's own
   consumer rules keep the plugin bridge, and CI verifies this on a minified release build of the example app.
+- The `responseFormat` plugin option is removed. A configured value is ignored; every platform now behaves like
+  `responseFormat: 'normalized'` did in 8.x.
+- `stopRecording()` returns exactly one of `uri` (when `directory` was set) or `recordDataBase64` (otherwise). The other
+  field is absent, not an empty string or `null`. In TypeScript, `RecordingData.value` is now the union
+  `Base64RecordingValue | UriRecordingValue`, so check which field is present before using it.
+- On iOS, `uri` is now a `file://` URI instead of a plain file path. `Capacitor.convertFileSrc` accepts both.
+- Errors carry `error.code` on every platform, and `error.message` equals `error.code`. On Android and iOS, the message
+  for `DEVICE_CANNOT_VOICE_RECORD` changes from `CANNOT_RECORD_ON_THIS_PHONE` to `DEVICE_CANNOT_VOICE_RECORD`. Match on
+  `error.code`; the exported `VoiceRecorderErrorCode` type lists every code.
+- `NOT_SUPPORTED_OS_VERSION` is removed. With the Android minSdk 26, pause and resume are always supported.
 - Apps that must stay on Capacitor 8 can stay on the 8.x release line.
 
 ## Quick start
@@ -513,7 +522,8 @@ When you set `RecordingOptions.directory`, recordings are written to the Capacit
 returns a `uri`. This avoids large base64 payloads and is recommended for long recordings. When `directory` is not set,
 the data is returned in `recordDataBase64`.
 
-When a `uri` is present, `recordDataBase64` may be empty or omitted, so prefer `uri` when available.
+The result holds exactly one of the two: when `uri` is present, `recordDataBase64` is omitted, and the other way round.
+On iOS and Android, `uri` is a `file://` URI.
 
 ```typescript
 import {Directory} from '@capacitor/filesystem';
@@ -541,8 +551,8 @@ recording only and does not perform format conversion.
 
 ## Playback
 
-To play a recording, prefer `uri` when available. On native platforms, pass it through
-`Capacitor.convertFileSrc` before using it in the web view.
+To play a recording, use `uri` when it is present, otherwise `recordDataBase64`. On native platforms, pass `uri`
+through `Capacitor.convertFileSrc` before using it in the web view.
 
 ```typescript
 import {Capacitor} from '@capacitor/core';
@@ -561,8 +571,21 @@ audioRef.load();
 
 ### Common error codes
 
-The plugin rejects with error codes; check `error.code` (native) or `error.message` (web). Not all codes apply to every
-platform.
+The plugin rejects with an error whose `error.code` is one of the codes below, on every platform. `error.message` equals
+`error.code`. The exported `VoiceRecorderErrorCode` type lists every code. Not all codes apply to every platform.
+
+```typescript
+import type {VoiceRecorderErrorCode} from '@independo/capacitor-voice-recorder';
+
+try {
+    await VoiceRecorder.startRecording();
+} catch (error) {
+    const code = (error as {code?: VoiceRecorderErrorCode}).code;
+    if (code === 'MISSING_PERMISSION') {
+        // ask the user to grant microphone access
+    }
+}
+```
 
 | Code                                | Platform(s)       | Typical cause                                                                   |
 |-------------------------------------|-------------------|---------------------------------------------------------------------------------|
@@ -575,7 +598,6 @@ platform.
 | `FAILED_TO_FETCH_RECORDING`         | iOS, Android, Web | The recording could not be read back.                                           |
 | `FAILED_TO_MERGE_RECORDING`         | iOS               | Interrupted recording segments failed to merge.                                 |
 | `MICROPHONE_BEING_USED`             | Android           | The microphone is busy or held by another app.                                  |
-| `NOT_SUPPORTED_OS_VERSION`          | Android           | Pause/resume is not supported on the current OS version.                        |
 | `COULD_NOT_QUERY_PERMISSION_STATUS` | Web               | Permissions API is unavailable.                                                 |
 
 ## Origins and credit
