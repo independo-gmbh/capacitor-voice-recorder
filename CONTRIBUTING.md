@@ -40,7 +40,7 @@ including it as a script in `index.html`.
 
 Generate plugin API documentation using [`@capacitor/docgen`](https://github.com/ionic-team/capacitor-docgen).
 
-The generated documentation will update the `README.md` file.
+The generated documentation updates `docs/api.md`.
 
 #### `pnpm verify`
 

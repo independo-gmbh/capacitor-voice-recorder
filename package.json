@@ -83,7 +83,7 @@
     "eslint": "eslint \"src/**/*.ts\" \"test/**/*.ts\" \"example/**/*.ts\"",
     "clean": "rm -rf dist",
     "swiftlint": "node-swiftlint",
-    "docgen": "docgen --api VoiceRecorderPlugin --output-readme README.md --output-json dist/docs.json",
+    "docgen": "docgen --api VoiceRecorderPlugin --output-readme docs/api.md --output-json dist/docs.json",
     "fmt": "pnpm run eslint --fix"
   },
   "name": "@independo/capacitor-voice-recorder",
