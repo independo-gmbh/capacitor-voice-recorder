@@ -6,7 +6,7 @@ Use this app to manually validate the Capacitor Voice Recorder plugin on web, An
 
 - Node.js >=26.13.0 + pnpm (run `nvm install` and `nvm use` from the repo root to use `.nvmrc`)
 - Android Studio (for Android)
-- Xcode + CocoaPods (for iOS)
+- Xcode 27+ (for iOS; the example uses Swift Package Manager)
 
 ### Setup
 

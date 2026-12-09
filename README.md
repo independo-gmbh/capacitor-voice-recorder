@@ -48,10 +48,12 @@ Add the following to your `Info.plist`:
 
 - Node.js >=26.13.0 for development and release tooling. CI uses the version in `.nvmrc`; run `nvm install` and
   `nvm use` from the repository root to match it.
-- Capacitor 8+
-- iOS 15+
-- Android minSdk 24+; builds require Java 21 (recommended). `pnpm verify:android` requires a Java version supported
-  by the bundled Gradle wrapper (currently Java 21–24, with Java 21 recommended).
+- Capacitor 9+
+- iOS 16+, built with Xcode 27+
+- Android minSdk 26+ and compileSdk 37; builds require Java 21 (recommended). `pnpm verify:android` requires a Java
+  version supported by the bundled Gradle wrapper (currently Java 21–24, with Java 21 recommended).
+
+Platform minimums follow the Capacitor major the plugin targets.
 
 ### Compatibility
 
@@ -59,7 +61,8 @@ Versioning follows Capacitor versioning. Major versions of the plugin are compat
 
 | Plugin Version | Capacitor Version | Status     |
 |----------------|-------------------|------------|
-| 8.*            | 8                 | Active     |
+| 9.*            | 9                 | Active     |
+| 8.*            | 8                 | Deprecated |
 | 7.*            | 7                 | Deprecated |
 | 6.*            | 6                 | Deprecated |
 | 5.*            | 5                 | Deprecated |
@@ -68,8 +71,20 @@ Versioning follows Capacitor versioning. Major versions of the plugin are compat
 
 This plugin supports both CocoaPods and Swift Package Manager (SPM) on iOS.
 
-- CocoaPods (default Capacitor iOS template): `npx cap sync ios`
-- Swift Package Manager (SPM): migrate/create your iOS app to use SPM, then run `npx cap sync ios`
+- CocoaPods: `npx cap sync ios`
+- Swift Package Manager (SPM), the default for new Capacitor 9 apps: `npx cap sync ios`
+
+### Migrating from 8.x
+
+Version 9 changes only the toolchain and packaging. The recording API, the response shape and the error codes are
+unchanged.
+
+- Upgrade your app to Capacitor 9 first ([Capacitor 9 update guide](https://capacitorjs.com/docs/updating/9-0)).
+- Raise your app to the new minimums: iOS 16, Android minSdk 26 and compileSdk 37.
+- CocoaPods and SPM apps are both still supported.
+- R8-minified release builds (the Capacitor 9 default) need no extra keep rules for this plugin. Capacitor's own
+  consumer rules keep the plugin bridge, and CI verifies this on a minified release build of the example app.
+- Apps that must stay on Capacitor 8 can stay on the 8.x release line.
 
 ## Quick start
 
