@@ -38,7 +38,7 @@
     "@types/node": "^26.6.11",
     "conventional-changelog-conventionalcommits": "^9.3.1",
     "eslint": "10.16.0",
-    "globals": "17.14.0",
+    "globals": "17.15.0",
     "jest": "^30.5.2",
     "jest-environment-jsdom": "^30.5.2",
     "rollup": "^4.69.2",
