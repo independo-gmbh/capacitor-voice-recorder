@@ -23,7 +23,7 @@ This guide provides instructions for contributing to this Capacitor plugin.
 
 - Java 21 (recommended) for Android unit tests and verification.
 - Android SDK for `pnpm test:android` or `pnpm verify:android`.
-- Xcode + CocoaPods for `pnpm test:ios` or `pnpm verify:ios`.
+- Xcode 27+ for `pnpm test:ios` or `pnpm verify:ios` (both build the plugin as a Swift package).
 
 ### Scripts
 
@@ -90,6 +90,14 @@ Run iOS XCTest with coverage enabled and generate a Cobertura XML report.
 
 The example app in `example/` is used for manual validation across platforms. See [./example/README.md](./example/README.md) 
 for setup and run instructions.
+
+Running `cap sync` (or `cap sync ios`) in `example/` rewrites the plugin's root `Package.swift` so that it uses the
+example's local `capacitor-ios` package. Capacitor 9 does this for every SPM plugin. Do not commit that change: restore
+it with `git checkout Package.swift`. The published `Package.swift` must keep the remote
+`https://github.com/ionic-team/capacitor.git` dependency.
+
+CI builds the example natively on every pull request: a minified Android release (checked by
+`node scripts/check-r8-mapping.js`) and an iOS Simulator build.
 
 ## Publishing
 
