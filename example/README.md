@@ -19,6 +19,9 @@ pnpm build
 pnpm exec cap sync
 ```
 
+`cap sync` rewrites the plugin's root `Package.swift` to point at the example's local Capacitor package. Do not commit
+that change; restore it with `git checkout ../Package.swift`. See [CONTRIBUTING.md](../CONTRIBUTING.md#example-app).
+
 The example links the local plugin via the pnpm workspace (`workspace:*`), so no extra publish step is needed. Android and iOS
 projects are already committed, so you do not need `npx cap add`.
 

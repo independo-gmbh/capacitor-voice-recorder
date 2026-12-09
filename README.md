@@ -25,6 +25,10 @@ pnpm add @independo/capacitor-voice-recorder
 pnpm exec cap sync
 ```
 
+`@capacitor/filesystem` is an optional peer dependency. Install it if you use `RecordingOptions.directory` on web:
+the plugin writes the file through it there (see [Recording options and storage](#recording-options-and-storage)). On
+iOS and Android, and for apps that only record to base64, it is not needed.
+
 ### Configuration
 
 #### Using with Android
@@ -103,6 +107,10 @@ Version 9 moves to Capacitor 9 and makes the normalized response and error contr
   for `DEVICE_CANNOT_VOICE_RECORD` changes from `CANNOT_RECORD_ON_THIS_PHONE` to `DEVICE_CANNOT_VOICE_RECORD`. Match on
   `error.code`; the exported `VoiceRecorderErrorCode` type lists every code.
 - `NOT_SUPPORTED_OS_VERSION` is removed. With the Android minSdk 26, pause and resume are always supported.
+- `@capacitor/filesystem` is now an optional peer dependency, and `capacitor-blob-writer` is no longer a dependency.
+  Keep `@capacitor/filesystem` installed if you use `directory`. On web, your app must also import it; the plugin no
+  longer imports it for you, so `startRecording({directory})` rejects with `FAILED_TO_RECORD` when it is not
+  registered.
 - Apps that must stay on Capacitor 8 can stay on the 8.x release line.
 
 ## Quick start
@@ -531,6 +539,13 @@ M4A container with MIME type `audio/mp4` for consistent output across interrupte
 When you set `RecordingOptions.directory`, recordings are written to the Capacitor filesystem and `stopRecording()`
 returns a `uri`. This avoids large base64 payloads and is recommended for long recordings. When `directory` is not set,
 the data is returned in `recordDataBase64`.
+
+On web, `directory` requires `@capacitor/filesystem`: install it and import it somewhere in your app, so that the
+Filesystem plugin is registered (importing `Directory` from it, as below, is enough). Without it, `startRecording()`
+rejects with `FAILED_TO_RECORD`. Recording to base64 works without it.
+
+`directory` takes the values of the Filesystem `Directory` enum. Pass an enum member such as `Directory.Cache`, or the
+plain string (`'CACHE'`) if you do not install `@capacitor/filesystem`.
 
 The result holds exactly one of the two: when `uri` is present, `recordDataBase64` is omitted, and the other way round.
 On iOS and Android, `uri` is a `file://` URI.
