@@ -3,31 +3,29 @@ package app.independo.capacitorvoicerecorder.adapters;
 import app.independo.capacitorvoicerecorder.core.RecordData;
 import com.getcapacitor.JSObject;
 
-/** Maps internal record data into legacy or normalized JS payloads. */
+/** Maps internal record data into the JS payload of stopRecording(). */
 public final class RecordDataMapper {
 
     private RecordDataMapper() {}
 
-    /** Converts record data to the legacy payload shape. */
-    public static JSObject toLegacyJSObject(RecordData recordData) {
-        return recordData.toJSObject();
-    }
-
-    /** Converts record data to the normalized payload shape. */
-    public static JSObject toNormalizedJSObject(RecordData recordData) {
-        JSObject normalized = new JSObject();
-        normalized.put("msDuration", recordData.getMsDuration());
-        normalized.put("mimeType", recordData.getMimeType());
-        normalized.put("fileExtension", recordData.getFileExtension());
+    /**
+     * Converts record data to the payload shape: duration, MIME type, file extension, and exactly one of
+     * {@code uri} or {@code recordDataBase64}. Empty or null values are omitted.
+     */
+    public static JSObject toJSObject(RecordData recordData) {
+        JSObject payload = new JSObject();
+        payload.put("msDuration", recordData.getMsDuration());
+        payload.put("mimeType", recordData.getMimeType());
+        payload.put("fileExtension", recordData.getFileExtension());
 
         String uri = recordData.getUri();
         String recordDataBase64 = recordData.getRecordDataBase64();
         if (uri != null && !uri.isEmpty()) {
-            normalized.put("uri", uri);
+            payload.put("uri", uri);
         } else if (recordDataBase64 != null && !recordDataBase64.isEmpty()) {
-            normalized.put("recordDataBase64", recordDataBase64);
+            payload.put("recordDataBase64", recordDataBase64);
         }
 
-        return normalized;
+        return payload;
     }
 }

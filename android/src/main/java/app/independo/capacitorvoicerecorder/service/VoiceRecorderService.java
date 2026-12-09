@@ -7,7 +7,6 @@ import app.independo.capacitorvoicerecorder.core.CurrentRecordingStatus;
 import app.independo.capacitorvoicerecorder.core.ErrorCodes;
 import app.independo.capacitorvoicerecorder.core.RecordData;
 import app.independo.capacitorvoicerecorder.core.RecordOptions;
-import app.independo.capacitorvoicerecorder.platform.NotSupportedOsVersion;
 import java.io.File;
 
 /** Service layer that orchestrates recording operations. */
@@ -115,11 +114,7 @@ public class VoiceRecorderService {
         if (recorder == null) {
             throw new VoiceRecorderServiceException(ErrorCodes.RECORDING_HAS_NOT_STARTED);
         }
-        try {
-            return recorder.pauseRecording();
-        } catch (NotSupportedOsVersion exception) {
-            throw new VoiceRecorderServiceException(ErrorCodes.NOT_SUPPORTED_OS_VERSION, exception);
-        }
+        return recorder.pauseRecording();
     }
 
     /** Resumes a paused recording session. */
@@ -127,11 +122,7 @@ public class VoiceRecorderService {
         if (recorder == null) {
             throw new VoiceRecorderServiceException(ErrorCodes.RECORDING_HAS_NOT_STARTED);
         }
-        try {
-            return recorder.resumeRecording();
-        } catch (NotSupportedOsVersion exception) {
-            throw new VoiceRecorderServiceException(ErrorCodes.NOT_SUPPORTED_OS_VERSION, exception);
-        }
+        return recorder.resumeRecording();
     }
 
     /** Returns the current recording status. */

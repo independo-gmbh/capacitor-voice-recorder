@@ -274,12 +274,8 @@ public class CustomMediaRecorder implements AudioManager.OnAudioFocusChangeListe
         return options;
     }
 
-    /** Pauses recording when supported by the OS version. */
-    public boolean pauseRecording() throws NotSupportedOsVersion {
-        if (sdkIntProvider.getSdkInt() < Build.VERSION_CODES.N) {
-            throw new NotSupportedOsVersion();
-        }
-
+    /** Pauses an active recording. */
+    public boolean pauseRecording() {
         if (currentRecordingStatus == CurrentRecordingStatus.RECORDING) {
             mediaRecorder.pause();
             currentRecordingStatus = CurrentRecordingStatus.PAUSED;
@@ -290,11 +286,7 @@ public class CustomMediaRecorder implements AudioManager.OnAudioFocusChangeListe
     }
 
     /** Resumes a paused or interrupted recording session. */
-    public boolean resumeRecording() throws NotSupportedOsVersion {
-        if (sdkIntProvider.getSdkInt() < Build.VERSION_CODES.N) {
-            throw new NotSupportedOsVersion();
-        }
-
+    public boolean resumeRecording() {
         if (currentRecordingStatus == CurrentRecordingStatus.PAUSED || currentRecordingStatus == CurrentRecordingStatus.INTERRUPTED) {
             requestAudioFocus();
             mediaRecorder.resume();

@@ -1,7 +1,5 @@
 package app.independo.capacitorvoicerecorder.core;
 
-import com.getcapacitor.JSObject;
-
 /** Recording payload returned to the bridge layer. */
 public class RecordData {
 
@@ -69,17 +67,6 @@ public class RecordData {
     /** Returns the file URI, if present. */
     public String getUri() {
         return uri;
-    }
-
-    /** Serializes the record data into the legacy JS payload shape. */
-    public JSObject toJSObject() {
-        JSObject toReturn = new JSObject();
-        toReturn.put("recordDataBase64", recordDataBase64);
-        toReturn.put("msDuration", msDuration);
-        toReturn.put("mimeType", mimeType);
-        toReturn.put("fileExtension", fileExtension);
-        toReturn.put("uri", uri);
-        return toReturn;
     }
 
     private static String inferFileExtension(String mimeType, String uri) {

@@ -12,7 +12,6 @@ public final class ErrorCodes {
     public static final String RECORDING_HAS_NOT_STARTED = "RECORDING_HAS_NOT_STARTED";
     public static final String FAILED_TO_FETCH_RECORDING = "FAILED_TO_FETCH_RECORDING";
     public static final String FAILED_TO_MERGE_RECORDING = "FAILED_TO_MERGE_RECORDING";
-    public static final String NOT_SUPPORTED_OS_VERSION = "NOT_SUPPORTED_OS_VERSION";
     public static final String COULD_NOT_QUERY_PERMISSION_STATUS = "COULD_NOT_QUERY_PERMISSION_STATUS";
 
     private ErrorCodes() {}

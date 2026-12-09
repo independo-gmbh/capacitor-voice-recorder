@@ -13,7 +13,6 @@ import org.junit.rules.TemporaryFolder;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
-import static org.junit.Assert.fail;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
@@ -185,30 +184,6 @@ public class CustomMediaRecorderTest {
 
         verify(mediaRecorder).release();
         assertEquals(CurrentRecordingStatus.NONE, recorder.getCurrentStatus());
-    }
-
-    @Test
-    public void pauseRecordingThrowsWhenUnsupported() throws Exception {
-        MediaRecorder mediaRecorder = mock(MediaRecorder.class);
-        AudioManager audioManager = mock(AudioManager.class);
-        AudioFocusRequest focusRequest = mock(AudioFocusRequest.class);
-        File cacheDir = tempFolder.newFolder("cache-legacy");
-        CustomMediaRecorder recorder = createRecorder(
-            new RecordOptions(null, null),
-            mediaRecorder,
-            audioManager,
-            cacheDir,
-            android.os.Build.VERSION_CODES.M,
-            focusRequest
-        );
-
-        recorder.startRecording();
-
-        try {
-            recorder.pauseRecording();
-            fail("Expected NotSupportedOsVersion");
-        } catch (NotSupportedOsVersion ignored) {
-        }
     }
 
     @Test

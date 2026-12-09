@@ -40,6 +40,12 @@ describe('canonical error codes', () => {
         expect(new Set(members)).toEqual(new Set(contractErrors));
         expect(members.length).toBe(contractErrors.length);
     });
-});
 
-export { readStringConstants };
+    it('android ErrorCodes.java matches the contract', () => {
+        const androidErrorCodes = readStringConstants(
+            path.join(repoRoot, 'android', 'src', 'main', 'java', 'app', 'independo', 'capacitorvoicerecorder', 'core', 'ErrorCodes.java'),
+        );
+        expect(new Set(androidErrorCodes)).toEqual(new Set(contractErrors));
+        expect(androidErrorCodes.length).toBe(contractErrors.length);
+    });
+});
