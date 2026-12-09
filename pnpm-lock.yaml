@@ -38,13 +38,6 @@ overrides:
 importers:
 
   .:
-    dependencies:
-      '@capacitor/filesystem':
-        specifier: '>=9.0.0'
-        version: 9.0.0(@capacitor/core@9.1.1)
-      capacitor-blob-writer:
-        specifier: ^1.1.22
-        version: 1.1.22(@capacitor/core@9.1.1)(@capacitor/filesystem@9.0.0(@capacitor/core@9.1.1))
     devDependencies:
       '@capacitor/android':
         specifier: 'catalog:'
@@ -55,6 +48,9 @@ importers:
       '@capacitor/docgen':
         specifier: 'catalog:'
         version: 0.3.1
+      '@capacitor/filesystem':
+        specifier: ^9.0.0
+        version: 9.0.0(@capacitor/core@9.1.1)
       '@capacitor/ios':
         specifier: 'catalog:'
         version: 9.1.1(@capacitor/core@9.1.1)
@@ -1646,12 +1642,6 @@ packages:
 
   caniuse-lite@1.0.30001829:
     resolution: {integrity: sha512-FeVvlaVr3r+cdHIYXyZhtVkqroSYjYaoNxItxQNjusurUE+IqODawDsbzk02HJgi2RdKiaGGFm+EKbXku+yITg==}
-
-  capacitor-blob-writer@1.1.22:
-    resolution: {integrity: sha512-pV2enhAllOmEor//jYtoI6HYoH7U601GdA8q38CW+/vWeIW4YDEvhAR22aUsEHjl5EkvdC/xZRlrLs82creyZw==}
-    peerDependencies:
-      '@capacitor/core': '>=3.0.0'
-      '@capacitor/filesystem': '>=1.0.0'
 
   chalk@2.4.2:
     resolution: {integrity: sha512-Mti+f9lpJNcwF4tWV8/OrTTtF1gZi+f8FqlyAdouralcFWFQWF2+NgCHShjkCb+IFBLq9buZwE1xckQU4peSuQ==}
@@ -5696,11 +5686,6 @@ snapshots:
   camelcase@6.3.0: {}
 
   caniuse-lite@1.0.30001829: {}
-
-  capacitor-blob-writer@1.1.22(@capacitor/core@9.1.1)(@capacitor/filesystem@9.0.0(@capacitor/core@9.1.1)):
-    dependencies:
-      '@capacitor/core': 9.1.1
-      '@capacitor/filesystem': 9.0.0(@capacitor/core@9.1.1)
 
   chalk@2.4.2:
     dependencies:

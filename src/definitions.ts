@@ -1,10 +1,25 @@
 import type {PluginListenerHandle} from "@capacitor/core";
-import type {Directory} from "@capacitor/filesystem";
 
 /**
  * Represents a Base64 encoded string.
  */
 export type Base64String = string;
+
+/**
+ * A Capacitor filesystem directory. The values match the `Directory` enum of `@capacitor/filesystem`, so you can pass
+ * either an enum member (`Directory.Cache`) or the plain string (`'CACHE'`). The plugin declares its own type so that
+ * apps that only record to base64 do not need `@capacitor/filesystem` installed.
+ */
+export type RecordingDirectory =
+    | 'DOCUMENTS'
+    | 'DATA'
+    | 'LIBRARY'
+    | 'CACHE'
+    | 'EXTERNAL'
+    | 'EXTERNAL_STORAGE'
+    | 'EXTERNAL_CACHE'
+    | 'LIBRARY_NO_CLOUD'
+    | 'TEMPORARY';
 
 /**
  * Can be used to specify options for the recording.
@@ -14,9 +29,12 @@ export interface RecordingOptions {
      * The capacitor filesystem directory where the recording should be saved.
      *
      * If not specified, the recording will be stored in a base64 string and returned in the `RecordingData` object.
+     *
+     * On web, this requires `@capacitor/filesystem` to be installed and imported somewhere in the app, so that the
+     * Filesystem plugin is registered. Without it, `startRecording` rejects with `FAILED_TO_RECORD`.
      * @see RecordingData
      */
-    directory?: Directory;
+    directory?: RecordingDirectory;
 
     /**
      * An optional subdirectory in the specified directory where the recording should be saved.

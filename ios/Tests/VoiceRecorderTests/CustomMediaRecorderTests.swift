@@ -320,6 +320,47 @@ final class CustomMediaRecorderTests: XCTestCase {
         XCTAssertEqual(recorder.getCurrentStatus(), .RECORDING)
     }
 
+    func testStopAfterInterruptionMergesSegmentsAndRemovesThem() throws {
+        let session = FakeAudioSession()
+        var segmentURLs: [URL] = []
+        let segmentSeconds = [1.0, 0.5]
+        let recorder = CustomMediaRecorder(
+            audioSessionProvider: { session },
+            audioRecorderFactory: { url, _ in
+                // Stand in for AVAudioRecorder: each segment file holds real audio.
+                try AudioFixtures.writeTone(seconds: segmentSeconds[segmentURLs.count], to: url)
+                segmentURLs.append(url)
+                return FakeAudioRecorder()
+            }
+        )
+        let interruptionExpectation = expectation(description: "interruption began")
+        recorder.onInterruptionBegan = {
+            interruptionExpectation.fulfill()
+        }
+
+        XCTAssertTrue(recorder.startRecording(recordOptions: RecordOptions(directory: nil, subDirectory: nil)))
+        postInterruption(type: .began, session: session)
+        wait(for: [interruptionExpectation], timeout: 1.0)
+        XCTAssertTrue(recorder.resumeRecording())
+
+        let stopExpectation = expectation(description: "stop completion")
+        var stopSucceeded = false
+        recorder.stopRecording { success in
+            stopSucceeded = success
+            stopExpectation.fulfill()
+        }
+        wait(for: [stopExpectation], timeout: AudioFixtures.mergeTimeout)
+        defer { segmentURLs.forEach { try? FileManager.default.removeItem(at: $0) } }
+
+        XCTAssertTrue(stopSucceeded)
+        XCTAssertEqual(segmentURLs.count, 2)
+        let output = recorder.getOutputFile()
+        XCTAssertEqual(output, segmentURLs[0])
+        XCTAssertEqual(output.pathExtension, "m4a")
+        XCTAssertEqual(try AudioFixtures.durationSeconds(of: output), 1.5, accuracy: 0.1)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: segmentURLs[1].path))
+    }
+
     func testStopRecordingResetsSessionAndStatus() {
         let session = FakeAudioSession(category: .playback)
         let factory = AudioRecorderFactorySpy()
