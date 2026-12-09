@@ -1,14 +1,10 @@
 import Foundation
 
-/// Maps record data into legacy or normalized dictionary payloads.
+/// Maps record data into the stopRecording() payload.
 struct RecordDataMapper {
-    /// Converts record data to the legacy payload shape.
-    static func toLegacyDictionary(_ recordData: RecordData) -> Dictionary<String, Any> {
-        return recordData.toDictionary()
-    }
-
-    /// Converts record data to the normalized payload shape.
-    static func toNormalizedDictionary(_ recordData: RecordData) -> Dictionary<String, Any> {
+    /// Converts record data to the payload shape: duration, MIME type, file extension,
+    /// and exactly one of `uri` (as a `file://` URI) or `recordDataBase64`.
+    static func toDictionary(_ recordData: RecordData) -> Dictionary<String, Any> {
         var normalized: Dictionary<String, Any> = [
             "msDuration": recordData.msDuration,
             "mimeType": recordData.mimeType,
@@ -24,16 +20,16 @@ struct RecordDataMapper {
         return normalized
     }
 
-    /// Normalizes legacy file paths into file:// URIs.
-    private static func normalizedUri(from legacyUri: String?) -> String? {
-        guard let legacyUri = legacyUri, !legacyUri.isEmpty else {
+    /// Converts plain file paths into file:// URIs.
+    private static func normalizedUri(from rawUri: String?) -> String? {
+        guard let rawUri = rawUri, !rawUri.isEmpty else {
             return nil
         }
 
-        if legacyUri.hasPrefix("file://") {
-            return legacyUri
+        if rawUri.hasPrefix("file://") {
+            return rawUri
         }
 
-        return URL(fileURLWithPath: legacyUri).absoluteString
+        return URL(fileURLWithPath: rawUri).absoluteString
     }
 }

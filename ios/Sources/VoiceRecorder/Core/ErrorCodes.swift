@@ -11,6 +11,5 @@ struct ErrorCodes {
     static let recordingHasNotStarted = "RECORDING_HAS_NOT_STARTED"
     static let failedToFetchRecording = "FAILED_TO_FETCH_RECORDING"
     static let failedToMergeRecording = "FAILED_TO_MERGE_RECORDING"
-    static let notSupportedOsVersion = "NOT_SUPPORTED_OS_VERSION"
     static let couldNotQueryPermissionStatus = "COULD_NOT_QUERY_PERMISSION_STATUS"
 }

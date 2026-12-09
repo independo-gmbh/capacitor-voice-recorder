@@ -27,8 +27,6 @@ public class VoiceRecorder: CAPPlugin, CAPBridgedPlugin {
 
     /// Service layer that performs recording operations.
     private var service: VoiceRecorderService?
-    /// Response format derived from plugin configuration.
-    private var responseFormat: ResponseFormat = .legacy
     /// Permission requester used by the bridge.
     private var permissionRequester: PermissionRequester = { completion in
         AVAudioSession.sharedInstance().requestRecordPermission(completion)
@@ -41,7 +39,6 @@ public class VoiceRecorder: CAPPlugin, CAPBridgedPlugin {
     /// Initializes dependencies after the plugin loads.
     public override func load() {
         super.load()
-        responseFormat = ResponseFormat(config: getConfig())
         service = VoiceRecorderService(
             platform: DefaultRecorderPlatform(),
             permissionChecker: { [weak self] in
@@ -52,14 +49,10 @@ public class VoiceRecorder: CAPPlugin, CAPBridgedPlugin {
 
     func configureForTesting(
         service: VoiceRecorderService?,
-        responseFormat: ResponseFormat? = nil,
         permissionRequester: PermissionRequester? = nil,
         permissionStatusProvider: PermissionStatusProvider? = nil
     ) {
         self.service = service
-        if let responseFormat = responseFormat {
-            self.responseFormat = responseFormat
-        }
         if let permissionRequester = permissionRequester {
             self.permissionRequester = permissionRequester
         }
@@ -94,7 +87,7 @@ public class VoiceRecorder: CAPPlugin, CAPBridgedPlugin {
     /// Starts a recording session with optional file output.
     @objc func startRecording(_ call: CAPPluginCall) {
         guard let service = service else {
-            call.reject(Messages.FAILED_TO_RECORD, ErrorCodes.failedToRecord)
+            call.reject(ErrorCodes.failedToRecord, ErrorCodes.failedToRecord)
             return
         }
 
@@ -113,37 +106,31 @@ public class VoiceRecorder: CAPPlugin, CAPBridgedPlugin {
             )
             call.resolve(ResponseGenerator.successResponse())
         } catch let error as VoiceRecorderServiceError {
-            call.reject(toLegacyMessage(error.code), error.code, error.underlyingError ?? error)
+            call.reject(error.code, error.code, error.underlyingError ?? error)
         } catch {
-            call.reject(Messages.FAILED_TO_RECORD, ErrorCodes.failedToRecord, error)
+            call.reject(ErrorCodes.failedToRecord, ErrorCodes.failedToRecord, error)
         }
     }
 
     /// Stops recording and returns the audio payload.
     @objc func stopRecording(_ call: CAPPluginCall) {
         guard let service = service else {
-            call.reject(Messages.FAILED_TO_FETCH_RECORDING, ErrorCodes.failedToFetchRecording)
+            call.reject(ErrorCodes.failedToFetchRecording, ErrorCodes.failedToFetchRecording)
             return
         }
 
         service.stopRecording { [weak self] result in
             DispatchQueue.main.async {
                 guard let self = self else {
-                    call.reject(Messages.FAILED_TO_FETCH_RECORDING, ErrorCodes.failedToFetchRecording)
+                    call.reject(ErrorCodes.failedToFetchRecording, ErrorCodes.failedToFetchRecording)
                     return
                 }
 
                 switch result {
                 case .success(let recordData):
-                    let payload: Dictionary<String, Any>
-                    if self.responseFormat == .normalized {
-                        payload = RecordDataMapper.toNormalizedDictionary(recordData)
-                    } else {
-                        payload = RecordDataMapper.toLegacyDictionary(recordData)
-                    }
-                    call.resolve(ResponseGenerator.dataResponse(payload))
+                    call.resolve(ResponseGenerator.dataResponse(RecordDataMapper.toDictionary(recordData)))
                 case .failure(let error):
-                    call.reject(self.toLegacyMessage(error.code), error.code, error.underlyingError ?? error)
+                    call.reject(error.code, error.code, error.underlyingError ?? error)
                 }
             }
         }
@@ -152,32 +139,32 @@ public class VoiceRecorder: CAPPlugin, CAPBridgedPlugin {
     /// Pauses a recording session if supported.
     @objc func pauseRecording(_ call: CAPPluginCall) {
         guard let service = service else {
-            call.reject(Messages.RECORDING_HAS_NOT_STARTED, ErrorCodes.recordingHasNotStarted)
+            call.reject(ErrorCodes.recordingHasNotStarted, ErrorCodes.recordingHasNotStarted)
             return
         }
 
         do {
             call.resolve(ResponseGenerator.fromBoolean(try service.pauseRecording()))
         } catch let error as VoiceRecorderServiceError {
-            call.reject(toLegacyMessage(error.code), error.code, error.underlyingError ?? error)
+            call.reject(error.code, error.code, error.underlyingError ?? error)
         } catch {
-            call.reject(Messages.FAILED_TO_RECORD, ErrorCodes.failedToRecord, error)
+            call.reject(ErrorCodes.failedToRecord, ErrorCodes.failedToRecord, error)
         }
     }
 
     /// Resumes a paused recording session if supported.
     @objc func resumeRecording(_ call: CAPPluginCall) {
         guard let service = service else {
-            call.reject(Messages.RECORDING_HAS_NOT_STARTED, ErrorCodes.recordingHasNotStarted)
+            call.reject(ErrorCodes.recordingHasNotStarted, ErrorCodes.recordingHasNotStarted)
             return
         }
 
         do {
             call.resolve(ResponseGenerator.fromBoolean(try service.resumeRecording()))
         } catch let error as VoiceRecorderServiceError {
-            call.reject(toLegacyMessage(error.code), error.code, error.underlyingError ?? error)
+            call.reject(error.code, error.code, error.underlyingError ?? error)
         } catch {
-            call.reject(Messages.FAILED_TO_RECORD, ErrorCodes.failedToRecord, error)
+            call.reject(ErrorCodes.failedToRecord, ErrorCodes.failedToRecord, error)
         }
     }
 
@@ -195,13 +182,5 @@ public class VoiceRecorder: CAPPlugin, CAPBridgedPlugin {
     /// Returns whether AVAudioSession reports granted permission.
     func doesUserGaveAudioRecordingPermission() -> Bool {
         return permissionStatusProvider() == AVAudioSession.RecordPermission.granted
-    }
-
-    /// Maps canonical error codes back to legacy messages.
-    private func toLegacyMessage(_ canonicalCode: String) -> String {
-        if canonicalCode == ErrorCodes.deviceCannotVoiceRecord {
-            return Messages.CANNOT_RECORD_ON_THIS_PHONE
-        }
-        return canonicalCode
     }
 }

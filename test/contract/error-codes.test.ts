@@ -48,4 +48,10 @@ describe('canonical error codes', () => {
         expect(new Set(androidErrorCodes)).toEqual(new Set(contractErrors));
         expect(androidErrorCodes.length).toBe(contractErrors.length);
     });
+
+    it('ios ErrorCodes.swift matches the contract', () => {
+        const iosErrorCodes = readStringConstants(path.join(repoRoot, 'ios', 'Sources', 'VoiceRecorder', 'Core', 'ErrorCodes.swift'));
+        expect(new Set(iosErrorCodes)).toEqual(new Set(contractErrors));
+        expect(iosErrorCodes.length).toBe(contractErrors.length);
+    });
 });
