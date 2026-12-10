@@ -2,7 +2,7 @@
 
 ## Project Structure & Module Organization
 - Source plugin code lives in `src/` (TypeScript bridge plus web implementation); shared helpers are under `src/helper/`.
-- Native implementations reside in `android/` (Gradle module) and `ios/Plugin/` (Swift). The CocoaPods spec is `IndependoCapacitorVoiceRecorder.podspec`.
+- Native implementations reside in `android/` (Gradle module) and `ios/Sources/VoiceRecorder/` (Swift). iOS ships as a Swift package (`Package.swift`) and a CocoaPods spec (`IndependoCapacitorVoiceRecorder.podspec`); keep both in sync.
 - Tests sit in `test/` (Jest + ts-jest). Build output is generated into `dist/` and should not be committed manually.
 - The example app for manual validation is in `example/`.
 
@@ -33,5 +33,5 @@
 - Do not commit generated artifacts (`dist/`, build outputs); ensure lockfile changes are intentional.
 
 ## Platform Notes & Safety
-- iOS builds require CocoaPods (`pod install`) and a recent Xcode; Android builds require a configured JDK/SDK and Gradle wrapper.
+- iOS builds require Xcode 27+ (the plugin builds and tests as a Swift package); Android builds require a configured JDK/SDK and Gradle wrapper.
 - Add required microphone permissions in consuming apps (`AndroidManifest.xml`, `Info.plist`) as documented in `README.md`.

@@ -31,7 +31,7 @@ const createPlatform = (overrides: Partial<VoiceRecorderPlatform> = {}): VoiceRe
 describe('VoiceRecorderService', () => {
     it('delegates to the platform for simple calls', async () => {
         const platform = createPlatform();
-        const service = new VoiceRecorderService(platform, 'legacy');
+        const service = new VoiceRecorderService(platform);
 
         await service.canDeviceVoiceRecord();
         await service.hasAudioRecordingPermission();
@@ -52,7 +52,7 @@ describe('VoiceRecorderService', () => {
         expect(platform.getCurrentAmplitude).toHaveBeenCalledTimes(1);
     });
 
-    it('normalizes record data when configured', async () => {
+    it('returns the uri without an empty recordDataBase64', async () => {
         const platform = createPlatform({
             stopRecording: jest.fn().mockResolvedValue({
                 value: {
@@ -64,7 +64,7 @@ describe('VoiceRecorderService', () => {
                 },
             }),
         });
-        const service = new VoiceRecorderService(platform, 'normalized');
+        const service = new VoiceRecorderService(platform);
 
         const result = await service.stopRecording();
 
@@ -76,25 +76,99 @@ describe('VoiceRecorderService', () => {
         });
     });
 
-    it('attaches canonical error codes in normalized mode', async () => {
-        const error = new Error('CANNOT_RECORD_ON_THIS_PHONE');
+    it('returns recordDataBase64 without uri when no file was written', async () => {
         const platform = createPlatform({
-            startRecording: jest.fn().mockRejectedValue(error),
+            stopRecording: jest.fn().mockResolvedValue({
+                value: {
+                    recordDataBase64: 'BASE64',
+                    msDuration: 42,
+                    mimeType: 'audio/webm',
+                    fileExtension: 'webm',
+                },
+            }),
         });
-        const service = new VoiceRecorderService(platform, 'normalized');
+        const service = new VoiceRecorderService(platform);
 
-        await expect(service.startRecording()).rejects.toThrow('CANNOT_RECORD_ON_THIS_PHONE');
-        expect((error as { code?: string }).code).toBe('DEVICE_CANNOT_VOICE_RECORD');
+        const result = await service.stopRecording();
+
+        expect(result.value).toEqual({
+            recordDataBase64: 'BASE64',
+            msDuration: 42,
+            mimeType: 'audio/webm',
+            fileExtension: 'webm',
+        });
     });
 
-    it('leaves error codes untouched in legacy mode', async () => {
-        const error = new Error('CANNOT_RECORD_ON_THIS_PHONE');
+    it('rejects with EMPTY_RECORDING when the platform returns neither uri nor base64', async () => {
+        const platform = createPlatform({
+            stopRecording: jest.fn().mockResolvedValue({
+                value: { recordDataBase64: '', msDuration: 42, mimeType: 'audio/webm', fileExtension: 'webm' },
+            }),
+        });
+        const service = new VoiceRecorderService(platform);
+
+        await expect(service.stopRecording()).rejects.toMatchObject({
+            message: 'EMPTY_RECORDING',
+            code: 'EMPTY_RECORDING',
+        });
+    });
+
+    it('passes platform errors through unchanged', async () => {
+        const error = Object.assign(new Error('MISSING_PERMISSION'), { code: 'MISSING_PERMISSION' });
         const platform = createPlatform({
             startRecording: jest.fn().mockRejectedValue(error),
         });
-        const service = new VoiceRecorderService(platform, 'legacy');
+        const service = new VoiceRecorderService(platform);
 
-        await expect(service.startRecording()).rejects.toThrow('CANNOT_RECORD_ON_THIS_PHONE');
-        expect((error as { code?: string }).code).toBeUndefined();
+        await expect(service.startRecording()).rejects.toBe(error);
+        expect(error.code).toBe('MISSING_PERMISSION');
+    });
+});
+
+describe('VoiceRecorderService error boundary', () => {
+    const unexpected = () => new TypeError("Cannot read properties of undefined (reading 'query')");
+
+    it.each([
+        ['canDeviceVoiceRecord', 'DEVICE_CANNOT_VOICE_RECORD'],
+        ['hasAudioRecordingPermission', 'COULD_NOT_QUERY_PERMISSION_STATUS'],
+        ['requestAudioRecordingPermission', 'COULD_NOT_QUERY_PERMISSION_STATUS'],
+        ['startRecording', 'FAILED_TO_RECORD'],
+        ['stopRecording', 'FAILED_TO_FETCH_RECORDING'],
+        ['pauseRecording', 'FAILED_TO_RECORD'],
+        ['resumeRecording', 'FAILED_TO_RECORD'],
+        ['getCurrentStatus', 'FAILED_TO_RECORD'],
+        ['getCurrentAmplitude', 'FAILED_TO_RECORD'],
+    ] as const)('maps an unexpected %s exception to %s and keeps the cause', async (method, code) => {
+        const cause = unexpected();
+        const platform = createPlatform({ [method]: jest.fn().mockRejectedValue(cause) });
+        const service = new VoiceRecorderService(platform);
+
+        await expect((service[method] as () => Promise<unknown>)()).rejects.toMatchObject({ message: code, code, cause });
+    });
+
+    it('turns synchronous platform throws into rejections and keeps canonical errors', async () => {
+        const canonical = Object.assign(new Error('RECORDING_HAS_NOT_STARTED'), { code: 'RECORDING_HAS_NOT_STARTED' });
+        const platform = createPlatform({
+            pauseRecording: jest.fn(() => {
+                throw canonical;
+            }),
+        });
+        const service = new VoiceRecorderService(platform);
+
+        const result = service.pauseRecording();
+
+        expect(result).toBeInstanceOf(Promise);
+        await expect(result).rejects.toBe(canonical);
+    });
+
+    it('wraps an error whose message is a code but has no code property', async () => {
+        const cause = new Error('FAILED_TO_RECORD');
+        const platform = createPlatform({ startRecording: jest.fn().mockRejectedValue(cause) });
+        const service = new VoiceRecorderService(platform);
+
+        await expect(service.startRecording()).rejects.toMatchObject({
+            message: 'FAILED_TO_RECORD',
+            code: 'FAILED_TO_RECORD',
+        });
     });
 });

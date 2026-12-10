@@ -3,11 +3,11 @@ packages:
   - example
 
 catalog:
-  '@capacitor/android': ^8.6.3
-  '@capacitor/cli': ^8.6.3
-  '@capacitor/core': ^8.6.3
+  '@capacitor/android': ^9.1.1
+  '@capacitor/cli': ^9.1.1
+  '@capacitor/core': ^9.1.1
   '@capacitor/docgen': ^0.3.1
-  '@capacitor/ios': ^8.6.3
+  '@capacitor/ios': ^9.1.1
 
 minimumReleaseAge: 1440
 blockExoticSubdeps: true
@@ -31,8 +31,8 @@ overrides:
   undici@>=6.0.0 <6.28.1: ^6.28.1
   undici@>=7.0.0 <7.29.1: ^7.29.1
   uuid@<11.1.1: '>=11.1.1'
-  # GHSA-7c32-79xj-j3jp and related tar advisories; remove when Capacitor 8 adopts tar >=8.0.2.
-  '@capacitor/cli@8>tar': 8.0.2
+  # GHSA-7c32-79xj-j3jp and related tar advisories; remove when Capacitor CLI adopts tar >=8.0.2.
+  '@capacitor/cli@9>tar': 8.0.2
   # GHSA-3g3m-2fjr-6pw4, GHSA-qxr8-q827-836c; remove when these parents adopt glob >=14.0.6.
   'test-exclude@7>glob': 14.0.7
   '@jest/reporters@30>glob': 14.0.7

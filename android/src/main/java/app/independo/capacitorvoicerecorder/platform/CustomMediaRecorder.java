@@ -5,7 +5,6 @@ import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;
 import android.media.AudioManager;
 import android.media.MediaRecorder;
-import android.os.Build;
 import android.os.Environment;
 import app.independo.capacitorvoicerecorder.adapters.RecorderAdapter;
 import app.independo.capacitorvoicerecorder.core.CurrentRecordingStatus;
@@ -39,10 +38,6 @@ public class CustomMediaRecorder implements AudioManager.OnAudioFocusChangeListe
         File getExternalFilesDir(Context context);
 
         File getExternalStorageDirectory();
-    }
-
-    interface SdkIntProvider {
-        int getSdkInt();
     }
 
     interface AudioFocusRequestFactory {
@@ -90,13 +85,6 @@ public class CustomMediaRecorder implements AudioManager.OnAudioFocusChangeListe
         }
     }
 
-    private static final class DefaultSdkIntProvider implements SdkIntProvider {
-        @Override
-        public int getSdkInt() {
-            return Build.VERSION.SDK_INT;
-        }
-    }
-
     private static final class DefaultAudioFocusRequestFactory implements AudioFocusRequestFactory {
         @Override
         public AudioFocusRequest create(AudioManager.OnAudioFocusChangeListener listener) {
@@ -120,9 +108,7 @@ public class CustomMediaRecorder implements AudioManager.OnAudioFocusChangeListe
     private final MediaRecorderFactory mediaRecorderFactory;
     /** Directory provider for file output. */
     private final DirectoryProvider directoryProvider;
-    /** SDK version provider for API gating. */
-    private final SdkIntProvider sdkIntProvider;
-    /** Audio focus request factory for O and above. */
+    /** Audio focus request factory. */
     private final AudioFocusRequestFactory audioFocusRequestFactory;
     /** Active MediaRecorder instance for the session. */
     private MediaRecorder mediaRecorder;
@@ -132,7 +118,7 @@ public class CustomMediaRecorder implements AudioManager.OnAudioFocusChangeListe
     private CurrentRecordingStatus currentRecordingStatus = CurrentRecordingStatus.NONE;
     /** Audio manager for focus changes. */
     private AudioManager audioManager;
-    /** Focus request for Android O and above. */
+    /** Active audio focus request, held so it can be abandoned. */
     private AudioFocusRequest audioFocusRequest;
     /** Callback invoked when an interruption begins. */
     private Runnable onInterruptionBegan;
@@ -146,7 +132,6 @@ public class CustomMediaRecorder implements AudioManager.OnAudioFocusChangeListe
             new DefaultMediaRecorderFactory(),
             new DefaultAudioManagerProvider(),
             new DefaultDirectoryProvider(),
-            new DefaultSdkIntProvider(),
             new DefaultAudioFocusRequestFactory()
         );
     }
@@ -157,14 +142,12 @@ public class CustomMediaRecorder implements AudioManager.OnAudioFocusChangeListe
         MediaRecorderFactory mediaRecorderFactory,
         AudioManagerProvider audioManagerProvider,
         DirectoryProvider directoryProvider,
-        SdkIntProvider sdkIntProvider,
         AudioFocusRequestFactory audioFocusRequestFactory
     ) throws IOException {
         this.context = context;
         this.options = options;
         this.mediaRecorderFactory = mediaRecorderFactory;
         this.directoryProvider = directoryProvider;
-        this.sdkIntProvider = sdkIntProvider;
         this.audioFocusRequestFactory = audioFocusRequestFactory;
         this.audioManager = audioManagerProvider.getAudioManager(context);
         generateMediaRecorder();
@@ -274,12 +257,8 @@ public class CustomMediaRecorder implements AudioManager.OnAudioFocusChangeListe
         return options;
     }
 
-    /** Pauses recording when supported by the OS version. */
-    public boolean pauseRecording() throws NotSupportedOsVersion {
-        if (sdkIntProvider.getSdkInt() < Build.VERSION_CODES.N) {
-            throw new NotSupportedOsVersion();
-        }
-
+    /** Pauses an active recording. */
+    public boolean pauseRecording() {
         if (currentRecordingStatus == CurrentRecordingStatus.RECORDING) {
             mediaRecorder.pause();
             currentRecordingStatus = CurrentRecordingStatus.PAUSED;
@@ -290,11 +269,7 @@ public class CustomMediaRecorder implements AudioManager.OnAudioFocusChangeListe
     }
 
     /** Resumes a paused or interrupted recording session. */
-    public boolean resumeRecording() throws NotSupportedOsVersion {
-        if (sdkIntProvider.getSdkInt() < Build.VERSION_CODES.N) {
-            throw new NotSupportedOsVersion();
-        }
-
+    public boolean resumeRecording() {
         if (currentRecordingStatus == CurrentRecordingStatus.PAUSED || currentRecordingStatus == CurrentRecordingStatus.INTERRUPTED) {
             requestAudioFocus();
             mediaRecorder.resume();
@@ -354,26 +329,18 @@ public class CustomMediaRecorder implements AudioManager.OnAudioFocusChangeListe
             return;
         }
 
-        if (sdkIntProvider.getSdkInt() >= Build.VERSION_CODES.O) {
-            audioFocusRequest = audioFocusRequestFactory.create(this);
-            audioManager.requestAudioFocus(audioFocusRequest);
-        } else {
-            audioManager.requestAudioFocus(this, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN);
-        }
+        audioFocusRequest = audioFocusRequestFactory.create(this);
+        audioManager.requestAudioFocus(audioFocusRequest);
     }
 
     /** Releases audio focus when recording completes. */
     private void abandonAudioFocus() {
-        if (audioManager == null) {
+        if (audioManager == null || audioFocusRequest == null) {
             return;
         }
 
-        if (sdkIntProvider.getSdkInt() >= Build.VERSION_CODES.O && audioFocusRequest != null) {
-            audioManager.abandonAudioFocusRequest(audioFocusRequest);
-            audioFocusRequest = null;
-        } else {
-            audioManager.abandonAudioFocus(this);
-        }
+        audioManager.abandonAudioFocusRequest(audioFocusRequest);
+        audioFocusRequest = null;
     }
 
     /** Clamps platform-specific amplitude calculations into the public range. */
@@ -394,12 +361,10 @@ public class CustomMediaRecorder implements AudioManager.OnAudioFocusChangeListe
                 // For voice recording, ducking still degrades captured audio, so treat all loss types as interruptions.
                 if (currentRecordingStatus == CurrentRecordingStatus.RECORDING) {
                     try {
-                        if (sdkIntProvider.getSdkInt() >= Build.VERSION_CODES.N) {
-                            mediaRecorder.pause();
-                            currentRecordingStatus = CurrentRecordingStatus.INTERRUPTED;
-                            if (onInterruptionBegan != null) {
-                                onInterruptionBegan.run();
-                            }
+                        mediaRecorder.pause();
+                        currentRecordingStatus = CurrentRecordingStatus.INTERRUPTED;
+                        if (onInterruptionBegan != null) {
+                            onInterruptionBegan.run();
                         }
                     } catch (Exception ignore) {
                     }

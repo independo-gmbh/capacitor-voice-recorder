@@ -5,7 +5,6 @@ import app.independo.capacitorvoicerecorder.adapters.RecorderAdapter;
 import app.independo.capacitorvoicerecorder.adapters.RecorderPlatform;
 import app.independo.capacitorvoicerecorder.core.CurrentRecordingStatus;
 import app.independo.capacitorvoicerecorder.core.RecordOptions;
-import app.independo.capacitorvoicerecorder.platform.NotSupportedOsVersion;
 import java.io.File;
 
 final class VoiceRecorderServiceFixtures {
@@ -77,8 +76,6 @@ final class VoiceRecorderServiceFixtures {
         RecordOptions options;
         CurrentRecordingStatus status = CurrentRecordingStatus.NONE;
         boolean deleteCalled = false;
-        boolean pauseThrows = false;
-        boolean resumeThrows = false;
         boolean startThrows = false;
         double amplitude = 0.5;
         Runnable onInterruptionBegan;
@@ -108,19 +105,13 @@ final class VoiceRecorderServiceFixtures {
         }
 
         @Override
-        public boolean pauseRecording() throws NotSupportedOsVersion {
-            if (pauseThrows) {
-                throw new NotSupportedOsVersion();
-            }
+        public boolean pauseRecording() {
             status = CurrentRecordingStatus.PAUSED;
             return true;
         }
 
         @Override
-        public boolean resumeRecording() throws NotSupportedOsVersion {
-            if (resumeThrows) {
-                throw new NotSupportedOsVersion();
-            }
+        public boolean resumeRecording() {
             status = CurrentRecordingStatus.RECORDING;
             return true;
         }

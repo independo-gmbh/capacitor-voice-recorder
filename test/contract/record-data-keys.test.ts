@@ -28,7 +28,7 @@ const iosRecordDataPath = path.join(
 );
 
 describe('record data keys', () => {
-    const fields: string[] = contract.legacy.recordData.fields;
+    const fields: string[] = contract.recordData.fields;
 
     it('appear in src/definitions.ts', () => {
         const definitions = fs.readFileSync(definitionsPath, 'utf8');

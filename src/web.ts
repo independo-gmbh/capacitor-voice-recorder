@@ -1,7 +1,6 @@
-import { Capacitor, WebPlugin } from '@capacitor/core';
+import { WebPlugin } from '@capacitor/core';
 
 import { VoiceRecorderWebAdapter } from './adapters/VoiceRecorderWebAdapter';
-import { getResponseFormatFromConfig } from './core/response-format';
 import type {
   CurrentAmplitude,
   CurrentRecordingStatus,
@@ -14,15 +13,8 @@ import { VoiceRecorderService } from './service/VoiceRecorderService';
 
 /** Web implementation of the VoiceRecorder Capacitor plugin. */
 export class VoiceRecorderWeb extends WebPlugin implements VoiceRecorderPlugin {
-  /** Service layer that normalizes behavior and errors. */
-  private readonly service: VoiceRecorderService;
-
-  public constructor() {
-    super();
-    const pluginConfig = (Capacitor as any)?.config?.plugins?.VoiceRecorder;
-    const responseFormat = getResponseFormatFromConfig(pluginConfig);
-    this.service = new VoiceRecorderService(new VoiceRecorderWebAdapter(), responseFormat);
-  }
+  /** Service layer that enforces the recording payload contract. */
+  private readonly service = new VoiceRecorderService(new VoiceRecorderWebAdapter());
 
   /** Checks whether the browser can record audio. */
   public canDeviceVoiceRecord(): Promise<GenericResponse> {

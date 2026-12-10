@@ -2,7 +2,6 @@ package app.independo.capacitorvoicerecorder.adapters;
 
 import app.independo.capacitorvoicerecorder.core.CurrentRecordingStatus;
 import app.independo.capacitorvoicerecorder.core.RecordOptions;
-import app.independo.capacitorvoicerecorder.platform.NotSupportedOsVersion;
 import java.io.File;
 
 /** Recorder abstraction used by the service layer. */
@@ -19,11 +18,11 @@ public interface RecorderAdapter {
     /** Stops recording audio. */
     void stopRecording();
 
-    /** Pauses recording if supported. */
-    boolean pauseRecording() throws NotSupportedOsVersion;
+    /** Pauses recording. */
+    boolean pauseRecording();
 
-    /** Resumes recording if supported. */
-    boolean resumeRecording() throws NotSupportedOsVersion;
+    /** Resumes recording. */
+    boolean resumeRecording();
 
     /** Returns the current recording status. */
     CurrentRecordingStatus getCurrentStatus();

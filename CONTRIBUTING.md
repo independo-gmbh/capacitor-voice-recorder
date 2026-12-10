@@ -23,7 +23,7 @@ This guide provides instructions for contributing to this Capacitor plugin.
 
 - Java 21 (recommended) for Android unit tests and verification.
 - Android SDK for `pnpm test:android` or `pnpm verify:android`.
-- Xcode + CocoaPods for `pnpm test:ios` or `pnpm verify:ios`.
+- Xcode 27+ for `pnpm test:ios` or `pnpm verify:ios` (both build the plugin as a Swift package).
 
 ### Scripts
 
@@ -40,13 +40,17 @@ including it as a script in `index.html`.
 
 Generate plugin API documentation using [`@capacitor/docgen`](https://github.com/ionic-team/capacitor-docgen).
 
-The generated documentation will update the `README.md` file.
+The generated documentation updates `docs/api.md`.
 
 #### `pnpm verify`
 
 Build and validate the web and native projects.
 
 This is useful to run in CI to verify that the plugin builds for all platforms.
+
+The web part (`pnpm verify:web`) also packs the plugin and type-checks it from a fresh consumer project outside the
+workspace (`scripts/check-consumer-types.js`): once without `@capacitor/filesystem` and once with it. It needs network
+access to install packages.
 
 #### `pnpm lint` / `pnpm fmt`
 
@@ -90,6 +94,27 @@ Run iOS XCTest with coverage enabled and generate a Cobertura XML report.
 
 The example app in `example/` is used for manual validation across platforms. See [./example/README.md](./example/README.md) 
 for setup and run instructions.
+
+Running `cap sync` (or `cap sync ios`) in `example/` rewrites the plugin's root `Package.swift` so that it uses the
+example's local `capacitor-ios` package. Capacitor 9 does this for every SPM plugin. Do not commit that change: restore
+it with `git checkout Package.swift`. The published `Package.swift` must keep the remote
+`https://github.com/ionic-team/capacitor.git` dependency.
+
+CI builds the example natively on every pull request: a minified Android release (checked by
+`node scripts/check-r8-mapping.js`) and an iOS Simulator build.
+
+## Capacitor major upgrade
+
+When moving the plugin to a new Capacitor major:
+
+1. Follow the [Capacitor plugin upgrade guide](https://capacitorjs.com/docs/updating/plugins) for that major. Raise the
+   platform minimums to the values it names in `Package.swift`, `IndependoCapacitorVoiceRecorder.podspec`,
+   `android/build.gradle` and the README requirements. The plugin supports exactly what Capacitor supports.
+2. Search for `TODO(capacitor-ios-` and `TODO(capacitor-android-` and resolve every tag whose minimum the new Capacitor
+   major reaches. Each tag names the API that replaces the deprecated call.
+3. Upgrade the example app (`pnpm exec cap migrate` in `example/`) and run the native example builds: a minified Android
+   release followed by `node scripts/check-r8-mapping.js`, and the iOS Simulator build. Restore `Package.swift`
+   afterwards (see [Example App](#example-app)).
 
 ## Publishing
 

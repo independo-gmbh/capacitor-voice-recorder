@@ -90,19 +90,19 @@ jobs:
           distribution: 'zulu'
           cache: 'gradle'
       - uses: android-actions/setup-android@v4
-      - name: Install Android SDK 36 packages
-        run: sdkmanager "platforms;android-36" "build-tools;36.0.0" "platform-tools"
+      - name: Install Android SDK 37 packages
+        run: sdkmanager "platforms;android-37.0" "build-tools;37.0.0" "platform-tools"
       - run: pnpm install --frozen-lockfile
       - run: pnpm run test:android
 
   test_ios:
-    runs-on: macos-15
+    runs-on: xcode-27
     timeout-minutes: 30
     name: "iOS Unit Tests"
     needs:
       - lint
     steps:
-      - run: sudo xcode-select --switch /Applications/Xcode_16.4.app
+      - run: xcodebuild -version
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
         with:
@@ -118,7 +118,7 @@ jobs:
   build-example:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    name: "Build Example App"
+    name: "Build Example App (Web)"
     needs:
       - test_web
       - test_android
@@ -137,15 +137,77 @@ jobs:
       - run: pnpm run build
       - run: pnpm -C example run build
 
+  build-example-android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    name: "Build Example App (Android)"
+    needs:
+      - test_android
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          run_install: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: '.nvmrc'
+          cache: 'pnpm'
+          cache-dependency-path: pnpm-lock.yaml
+      - name: set up JDK 21
+        uses: actions/setup-java@v6.3.0
+        with:
+          java-version: '21'
+          distribution: 'zulu'
+          cache: 'gradle'
+      - uses: android-actions/setup-android@v4
+      - name: Install Android SDK 37 packages
+        run: sdkmanager "platforms;android-37.0" "build-tools;37.0.0" "platform-tools"
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run build
+      - run: pnpm -C example run build
+      - run: pnpm -C example exec cap sync android
+      - name: Build minified release APK
+        working-directory: example/android
+        run: ./gradlew assembleRelease
+      - name: Check R8 kept the plugin bridge
+        run: node scripts/check-r8-mapping.js
+
+  build-example-ios:
+    runs-on: xcode-27
+    timeout-minutes: 30
+    name: "Build Example App (iOS)"
+    needs:
+      - test_ios
+    steps:
+      - run: xcodebuild -version
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          run_install: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: '.nvmrc'
+          cache: 'pnpm'
+          cache-dependency-path: pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run build
+      - run: pnpm -C example run build
+      - run: pnpm -C example exec cap sync ios
+      - name: Build for iOS Simulator
+        run: >-
+          xcodebuild -project example/ios/App/App.xcodeproj -scheme App
+          -configuration Debug -destination 'generic/platform=iOS Simulator'
+          CODE_SIGNING_ALLOWED=NO build
+
   verify-ios:
-    runs-on: macos-15
+    runs-on: xcode-27
     timeout-minutes: 30
     name: "iOS Verification"
     needs:
       - lint
       - test_ios
     steps:
-      - run: sudo xcode-select --switch /Applications/Xcode_16.4.app
+      - run: xcodebuild -version
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
         with:
@@ -182,8 +244,8 @@ jobs:
           distribution: 'zulu'
           cache: 'gradle'
       - uses: android-actions/setup-android@v4
-      - name: Install Android SDK 36 packages
-        run: sdkmanager "platforms;android-36" "build-tools;36.0.0" "platform-tools"
+      - name: Install Android SDK 37 packages
+        run: sdkmanager "platforms;android-37.0" "build-tools;37.0.0" "platform-tools"
       - run: pnpm install --frozen-lockfile
       - run: pnpm run verify:android
 
@@ -217,6 +279,8 @@ jobs:
       - verify-ios
       - verify-android
       - build-example
+      - build-example-android
+      - build-example-ios
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6

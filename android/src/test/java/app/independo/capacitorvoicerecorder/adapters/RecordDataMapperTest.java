@@ -11,23 +11,10 @@ import org.junit.Test;
 public class RecordDataMapperTest {
 
     @Test
-    public void toLegacyJSObjectCopiesAllFields() {
+    public void toJSObjectPrefersUriOverBase64() {
         RecordData recordData = new RecordData("BASE64", 1200, "audio/aac", "file:///tmp/recording.aac");
 
-        JSObject result = RecordDataMapper.toLegacyJSObject(recordData);
-
-        assertEquals("BASE64", result.optString("recordDataBase64"));
-        assertEquals(1200, result.optInt("msDuration"));
-        assertEquals("audio/aac", result.optString("mimeType"));
-        assertEquals("aac", result.optString("fileExtension"));
-        assertEquals("file:///tmp/recording.aac", result.optString("uri"));
-    }
-
-    @Test
-    public void toNormalizedJSObjectPrefersUriOverBase64() {
-        RecordData recordData = new RecordData("BASE64", 1200, "audio/aac", "file:///tmp/recording.aac");
-
-        JSObject result = RecordDataMapper.toNormalizedJSObject(recordData);
+        JSObject result = RecordDataMapper.toJSObject(recordData);
 
         assertTrue(result.has("uri"));
         assertEquals("file:///tmp/recording.aac", result.optString("uri"));
@@ -36,10 +23,10 @@ public class RecordDataMapperTest {
     }
 
     @Test
-    public void toNormalizedJSObjectUsesBase64WhenUriMissing() {
+    public void toJSObjectUsesBase64WhenUriMissing() {
         RecordData recordData = new RecordData("BASE64", 1200, "audio/aac", null);
 
-        JSObject result = RecordDataMapper.toNormalizedJSObject(recordData);
+        JSObject result = RecordDataMapper.toJSObject(recordData);
 
         assertTrue(result.has("recordDataBase64"));
         assertEquals("BASE64", result.optString("recordDataBase64"));
@@ -48,10 +35,10 @@ public class RecordDataMapperTest {
     }
 
     @Test
-    public void toNormalizedJSObjectOmitsEmptyBase64() {
+    public void toJSObjectOmitsEmptyBase64() {
         RecordData recordData = new RecordData("", 1200, "audio/aac", null);
 
-        JSObject result = RecordDataMapper.toNormalizedJSObject(recordData);
+        JSObject result = RecordDataMapper.toJSObject(recordData);
 
         assertFalse(result.has("recordDataBase64"));
         assertEquals("aac", result.optString("fileExtension"));

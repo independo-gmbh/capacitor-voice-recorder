@@ -13,7 +13,7 @@
     "url": "https://github.com/independo-gmbh/capacitor-voice-recorder.git"
   },
   "description": "Capacitor plugin for voice recording",
-  "version": "8.3.15",
+  "version": "9.0.0-dev.6",
   "packageManager": "pnpm@11.8.0",
   "devEngines": {
     "runtime": {
@@ -26,6 +26,7 @@
     "@capacitor/android": "catalog:",
     "@capacitor/core": "catalog:",
     "@capacitor/docgen": "catalog:",
+    "@capacitor/filesystem": "^9.0.0",
     "@capacitor/ios": "catalog:",
     "@eslint/js": "10.0.1",
     "@ionic/prettier-config": "^4.0.0",
@@ -37,11 +38,11 @@
     "@types/node": "^26.6.11",
     "conventional-changelog-conventionalcommits": "^9.3.1",
     "eslint": "10.16.0",
-    "globals": "17.14.0",
+    "globals": "17.15.0",
     "jest": "^30.5.2",
     "jest-environment-jsdom": "^30.5.2",
-    "rollup": "^4.69.2",
-    "semantic-release": "^26.0.1",
+    "rollup": "^4.70.1",
+    "semantic-release": "^26.0.2",
     "swiftlint": "^2.0.0",
     "ts-jest": "^29.4.15",
     "typescript": "^5.9.3",
@@ -50,6 +51,7 @@
   "main": "dist/plugin.cjs.js",
   "files": [
     "android/src/main/",
+    "android/proguard-rules.pro",
     "android/build.gradle",
     "dist/",
     "IndependoCapacitorVoiceRecorder.podspec",
@@ -69,7 +71,7 @@
     "verify": "pnpm run verify:ios && pnpm run verify:android && pnpm run verify:web",
     "verify:android": "node scripts/verify-android.js",
     "verify:ios": "xcodebuild -scheme IndependoCapacitorVoiceRecorder -destination generic/platform=iOS",
-    "verify:web": "pnpm run build",
+    "verify:web": "pnpm run build && node scripts/check-consumer-types.js",
     "watch": "tsc --watch",
     "test": "pnpm run test:web && pnpm run test:android && pnpm run test:ios",
     "test:web": "jest",
@@ -81,13 +83,10 @@
     "eslint": "eslint \"src/**/*.ts\" \"test/**/*.ts\" \"example/**/*.ts\"",
     "clean": "rm -rf dist",
     "swiftlint": "node-swiftlint",
-    "docgen": "docgen --api VoiceRecorderPlugin --output-readme README.md --output-json dist/docs.json",
+    "docgen": "docgen --api VoiceRecorderPlugin --output-readme docs/api.md --output-json dist/docs.json",
     "fmt": "pnpm run eslint --fix"
   },
   "name": "@independo/capacitor-voice-recorder",
-  "dependencies": {
-    "capacitor-blob-writer": "^1.1.22"
-  },
   "swiftlint": "@ionic/swiftlint-config",
   "license": "MIT",
   "keywords": [
@@ -117,8 +116,13 @@
     }
   ],
   "peerDependencies": {
-    "@capacitor/core": ">=8.0.0",
-    "@capacitor/filesystem": ">=8.0.0"
+    "@capacitor/core": ">=9.0.0",
+    "@capacitor/filesystem": ">=9.0.0"
+  },
+  "peerDependenciesMeta": {
+    "@capacitor/filesystem": {
+      "optional": true
+    }
   },
   "module": "dist/esm/index.js"
 }

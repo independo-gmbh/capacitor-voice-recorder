@@ -13,7 +13,6 @@ import org.junit.rules.TemporaryFolder;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
-import static org.junit.Assert.fail;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
@@ -29,7 +28,6 @@ public class CustomMediaRecorderTest {
         MediaRecorder mediaRecorder,
         AudioManager audioManager,
         File cacheDir,
-        int sdkInt,
         AudioFocusRequest focusRequest
     ) throws Exception {
         Context context = mock(Context.class);
@@ -61,7 +59,6 @@ public class CustomMediaRecorderTest {
                 return cacheDir;
             }
         };
-        CustomMediaRecorder.SdkIntProvider sdkIntProvider = () -> sdkInt;
         CustomMediaRecorder.AudioFocusRequestFactory audioFocusRequestFactory = ignored -> focusRequest;
         return new CustomMediaRecorder(
             context,
@@ -69,7 +66,6 @@ public class CustomMediaRecorderTest {
             mediaRecorderFactory,
             audioManagerProvider,
             directoryProvider,
-            sdkIntProvider,
             audioFocusRequestFactory
         );
     }
@@ -85,29 +81,6 @@ public class CustomMediaRecorderTest {
             mediaRecorder,
             audioManager,
             cacheDir,
-            android.os.Build.VERSION_CODES.N,
-            focusRequest
-        );
-
-        recorder.startRecording();
-
-        verify(audioManager).requestAudioFocus(recorder, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN);
-        verify(mediaRecorder).start();
-        assertEquals(CurrentRecordingStatus.RECORDING, recorder.getCurrentStatus());
-    }
-
-    @Test
-    public void startRecordingUsesAudioFocusRequestOnOAndAbove() throws Exception {
-        MediaRecorder mediaRecorder = mock(MediaRecorder.class);
-        AudioManager audioManager = mock(AudioManager.class);
-        AudioFocusRequest focusRequest = mock(AudioFocusRequest.class);
-        File cacheDir = tempFolder.newFolder("cache-o");
-        CustomMediaRecorder recorder = createRecorder(
-            new RecordOptions(null, null),
-            mediaRecorder,
-            audioManager,
-            cacheDir,
-            android.os.Build.VERSION_CODES.O,
             focusRequest
         );
 
@@ -129,7 +102,6 @@ public class CustomMediaRecorderTest {
             mediaRecorder,
             audioManager,
             cacheDir,
-            android.os.Build.VERSION_CODES.N,
             focusRequest
         );
 
@@ -138,28 +110,6 @@ public class CustomMediaRecorderTest {
 
         verify(mediaRecorder).stop();
         verify(mediaRecorder).release();
-        verify(audioManager).abandonAudioFocus(recorder);
-        assertEquals(CurrentRecordingStatus.NONE, recorder.getCurrentStatus());
-    }
-
-    @Test
-    public void stopRecordingAbandonsFocusRequestOnOAndAbove() throws Exception {
-        MediaRecorder mediaRecorder = mock(MediaRecorder.class);
-        AudioManager audioManager = mock(AudioManager.class);
-        AudioFocusRequest focusRequest = mock(AudioFocusRequest.class);
-        File cacheDir = tempFolder.newFolder("cache-stop-o");
-        CustomMediaRecorder recorder = createRecorder(
-            new RecordOptions(null, null),
-            mediaRecorder,
-            audioManager,
-            cacheDir,
-            android.os.Build.VERSION_CODES.O,
-            focusRequest
-        );
-
-        recorder.startRecording();
-        recorder.stopRecording();
-
         verify(audioManager).abandonAudioFocusRequest(focusRequest);
         assertEquals(CurrentRecordingStatus.NONE, recorder.getCurrentStatus());
     }
@@ -175,7 +125,6 @@ public class CustomMediaRecorderTest {
             mediaRecorder,
             audioManager,
             cacheDir,
-            android.os.Build.VERSION_CODES.N,
             focusRequest
         );
         doThrow(new IllegalStateException("stop failed")).when(mediaRecorder).stop();
@@ -185,30 +134,6 @@ public class CustomMediaRecorderTest {
 
         verify(mediaRecorder).release();
         assertEquals(CurrentRecordingStatus.NONE, recorder.getCurrentStatus());
-    }
-
-    @Test
-    public void pauseRecordingThrowsWhenUnsupported() throws Exception {
-        MediaRecorder mediaRecorder = mock(MediaRecorder.class);
-        AudioManager audioManager = mock(AudioManager.class);
-        AudioFocusRequest focusRequest = mock(AudioFocusRequest.class);
-        File cacheDir = tempFolder.newFolder("cache-legacy");
-        CustomMediaRecorder recorder = createRecorder(
-            new RecordOptions(null, null),
-            mediaRecorder,
-            audioManager,
-            cacheDir,
-            android.os.Build.VERSION_CODES.M,
-            focusRequest
-        );
-
-        recorder.startRecording();
-
-        try {
-            recorder.pauseRecording();
-            fail("Expected NotSupportedOsVersion");
-        } catch (NotSupportedOsVersion ignored) {
-        }
     }
 
     @Test
@@ -222,7 +147,6 @@ public class CustomMediaRecorderTest {
             mediaRecorder,
             audioManager,
             cacheDir,
-            android.os.Build.VERSION_CODES.N,
             focusRequest
         );
 
@@ -241,7 +165,6 @@ public class CustomMediaRecorderTest {
             mediaRecorder,
             audioManager,
             cacheDir,
-            android.os.Build.VERSION_CODES.N,
             focusRequest
         );
 
@@ -262,7 +185,6 @@ public class CustomMediaRecorderTest {
             mediaRecorder,
             audioManager,
             cacheDir,
-            android.os.Build.VERSION_CODES.N,
             focusRequest
         );
 
@@ -283,7 +205,6 @@ public class CustomMediaRecorderTest {
             mediaRecorder,
             audioManager,
             cacheDir,
-            android.os.Build.VERSION_CODES.N,
             focusRequest
         );
 
@@ -303,7 +224,6 @@ public class CustomMediaRecorderTest {
             mediaRecorder,
             audioManager,
             cacheDir,
-            android.os.Build.VERSION_CODES.N,
             focusRequest
         );
 
@@ -326,7 +246,6 @@ public class CustomMediaRecorderTest {
             mediaRecorder,
             audioManager,
             cacheDir,
-            android.os.Build.VERSION_CODES.N,
             focusRequest
         );
 
@@ -335,8 +254,7 @@ public class CustomMediaRecorderTest {
         boolean resumed = recorder.resumeRecording();
 
         assertTrue(resumed);
-        verify(audioManager, times(2))
-            .requestAudioFocus(recorder, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN);
+        verify(audioManager, times(2)).requestAudioFocus(focusRequest);
         verify(mediaRecorder).resume();
         assertEquals(CurrentRecordingStatus.RECORDING, recorder.getCurrentStatus());
     }
@@ -352,7 +270,6 @@ public class CustomMediaRecorderTest {
             mediaRecorder,
             audioManager,
             cacheDir,
-            android.os.Build.VERSION_CODES.N,
             focusRequest
         );
         Runnable interruption = mock(Runnable.class);
@@ -360,6 +277,30 @@ public class CustomMediaRecorderTest {
 
         recorder.startRecording();
         recorder.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS);
+
+        verify(mediaRecorder).pause();
+        verify(interruption).run();
+        assertEquals(CurrentRecordingStatus.INTERRUPTED, recorder.getCurrentStatus());
+    }
+
+    @Test
+    public void audioFocusLossTransientPausesAndNotifies() throws Exception {
+        MediaRecorder mediaRecorder = mock(MediaRecorder.class);
+        AudioManager audioManager = mock(AudioManager.class);
+        AudioFocusRequest focusRequest = mock(AudioFocusRequest.class);
+        File cacheDir = tempFolder.newFolder("cache-focus-loss-transient");
+        CustomMediaRecorder recorder = createRecorder(
+            new RecordOptions(null, null),
+            mediaRecorder,
+            audioManager,
+            cacheDir,
+            focusRequest
+        );
+        Runnable interruption = mock(Runnable.class);
+        recorder.setOnInterruptionBegan(interruption);
+
+        recorder.startRecording();
+        recorder.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT);
 
         verify(mediaRecorder).pause();
         verify(interruption).run();
@@ -377,7 +318,6 @@ public class CustomMediaRecorderTest {
             mediaRecorder,
             audioManager,
             cacheDir,
-            android.os.Build.VERSION_CODES.N,
             focusRequest
         );
         Runnable interruptionEnded = mock(Runnable.class);
@@ -402,7 +342,6 @@ public class CustomMediaRecorderTest {
             mediaRecorder,
             audioManager,
             cacheDir,
-            android.os.Build.VERSION_CODES.N,
             focusRequest
         );
 

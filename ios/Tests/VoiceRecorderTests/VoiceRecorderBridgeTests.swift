@@ -70,7 +70,6 @@ final class VoiceRecorderBridgeTests: XCTestCase {
         platform: VoiceRecorderServiceFixtures.FakePlatform = VoiceRecorderServiceFixtures.FakePlatform(),
         recorder: VoiceRecorderServiceFixtures.FakeRecorder = VoiceRecorderServiceFixtures.FakeRecorder(),
         permissionGranted: Bool = true,
-        responseFormat: ResponseFormat = .legacy,
         permissionRequester: PermissionRequester? = nil,
         permissionStatusProvider: PermissionStatusProvider? = nil
     ) -> (TestVoiceRecorder, VoiceRecorderServiceFixtures.FakePlatform, VoiceRecorderServiceFixtures.FakeRecorder) {
@@ -82,7 +81,6 @@ final class VoiceRecorderBridgeTests: XCTestCase {
         let plugin = TestVoiceRecorder()
         plugin.configureForTesting(
             service: service,
-            responseFormat: responseFormat,
             permissionRequester: permissionRequester,
             permissionStatusProvider: permissionStatusProvider
         )
@@ -151,7 +149,7 @@ final class VoiceRecorderBridgeTests: XCTestCase {
         )
     }
 
-    func testStartRecordingRejectsDeviceCannotRecordWithLegacyMessage() {
+    func testStartRecordingRejectsDeviceCannotRecordWithCanonicalCode() {
         let platform = VoiceRecorderServiceFixtures.FakePlatform()
         platform.canRecord = false
         let recorder = VoiceRecorderServiceFixtures.FakeRecorder()
@@ -160,17 +158,17 @@ final class VoiceRecorderBridgeTests: XCTestCase {
 
         plugin.startRecording(callSpy.call)
 
-        XCTAssertEqual(callSpy.rejected?.message, Messages.CANNOT_RECORD_ON_THIS_PHONE)
-        XCTAssertEqual(callSpy.rejected?.code, ErrorCodes.deviceCannotVoiceRecord)
+        XCTAssertEqual(callSpy.rejected?.message, "DEVICE_CANNOT_VOICE_RECORD")
+        XCTAssertEqual(callSpy.rejected?.code, "DEVICE_CANNOT_VOICE_RECORD")
         XCTAssertNil(callSpy.resolvedData)
     }
 
-    func testStopRecordingResolvesLegacyPayload() {
+    func testStopRecordingResolvesBase64WithoutUri() {
         let platform = VoiceRecorderServiceFixtures.FakePlatform()
         platform.base64Payload = "BASE64"
         platform.durationMs = 1234
         let recorder = VoiceRecorderServiceFixtures.FakeRecorder()
-        let (plugin, _, _) = makePlugin(platform: platform, recorder: recorder, responseFormat: .legacy)
+        let (plugin, _, _) = makePlugin(platform: platform, recorder: recorder)
         let startCall = PluginCallSpy()
         plugin.startRecording(startCall.call)
 
@@ -181,26 +179,22 @@ final class VoiceRecorderBridgeTests: XCTestCase {
 
         wait(for: [stopExpectation], timeout: 1.0)
         guard let payload = stopCall.resolvedPayload else {
-            XCTFail("Expected legacy payload")
+            XCTFail("Expected base64 payload")
             return
         }
         XCTAssertEqual(payload["recordDataBase64"] as? String, "BASE64")
         XCTAssertEqual(payload["mimeType"] as? String, "audio/mp4")
         XCTAssertEqual(payload["fileExtension"] as? String, "m4a")
         XCTAssertEqual(payload["msDuration"] as? Int, 1234)
-        XCTAssertEqual(payload["uri"] as? String, "")
+        XCTAssertNil(payload["uri"])
         XCTAssertNil(stopCall.rejected)
     }
 
-    func testStopRecordingResolvesNormalizedPayloadWithUri() {
+    func testStopRecordingResolvesFileUri() {
         let platform = VoiceRecorderServiceFixtures.FakePlatform()
         platform.durationMs = 2000
         let recorder = VoiceRecorderServiceFixtures.FakeRecorder()
-        let (plugin, _, _) = makePlugin(
-            platform: platform,
-            recorder: recorder,
-            responseFormat: .normalized
-        )
+        let (plugin, _, _) = makePlugin(platform: platform, recorder: recorder)
         let startCall = PluginCallSpy(options: [
             "directory": "CACHE"
         ])
@@ -213,7 +207,7 @@ final class VoiceRecorderBridgeTests: XCTestCase {
 
         wait(for: [stopExpectation], timeout: 1.0)
         guard let payload = stopCall.resolvedPayload else {
-            XCTFail("Expected normalized payload")
+            XCTFail("Expected file payload")
             return
         }
         XCTAssertEqual(payload["msDuration"] as? Int, 2000)
@@ -248,7 +242,7 @@ final class VoiceRecorderBridgeTests: XCTestCase {
 
         plugin.pauseRecording(callSpy.call)
 
-        XCTAssertEqual(callSpy.rejected?.message, Messages.RECORDING_HAS_NOT_STARTED)
+        XCTAssertEqual(callSpy.rejected?.message, "RECORDING_HAS_NOT_STARTED")
         XCTAssertEqual(callSpy.rejected?.code, ErrorCodes.recordingHasNotStarted)
         XCTAssertNil(callSpy.resolvedData)
     }
