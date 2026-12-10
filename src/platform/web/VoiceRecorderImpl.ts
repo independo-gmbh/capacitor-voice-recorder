@@ -73,15 +73,33 @@ const POSSIBLE_MIME_TYPES: Record<string, string> = {
     'audio/ogg;codecs=vorbis': '.ogg',           // Ogg Vorbis (weakest mainstream support)
 };
 
-/** Creates a promise that never resolves. */
-const neverResolvingPromise = (): Promise<any> => new Promise(() => undefined);
+/** How long `stopRecording()` waits for the browser to deliver the stopped recording before it gives up. */
+const STOP_EVENT_TIMEOUT_MS = 5000;
+
+/** One recording, from the recorder's creation until the browser has delivered its data after `stop()`. */
+interface RecordingSession {
+    readonly recorder: MediaRecorder;
+    /** Settles with the payload once it has been saved, or with the error that ended the recording. */
+    readonly result: Promise<RecordingData>;
+    /** True once `stop()` has been called; the session then waits for the browser's `stop` event. */
+    readonly stopping: boolean;
+    /** Stops the recorder and the microphone, and arms the stop-event watchdog. Throws if the recorder throws. */
+    stop(): void;
+    /** Ends the session with `error`: releases it, stops the microphone and rejects `result`. */
+    fail(error: Error): void;
+}
 
 /** Browser implementation backed by MediaRecorder and Capacitor Filesystem. */
 export class VoiceRecorderImpl {
     /** Default behavior for web MIME selection: require recorder + playback support. */
     private static readonly DEFAULT_REQUIRE_PLAYBACK_SUPPORT = true;
-    /** Active MediaRecorder instance, if recording. */
-    private mediaRecorder: MediaRecorder | null = null;
+    /**
+     * Held from the moment `startRecording()` is called until its session is released, so a start that overlaps
+     * another start, or a stop that the browser has not finished yet, is rejected with `ALREADY_RECORDING`.
+     */
+    private reservation: object | null = null;
+    /** The current recording, until the browser has delivered it after `stopRecording()`. */
+    private session: RecordingSession | null = null;
     /** AudioContext used for live amplitude metering. */
     private audioContext: AudioContext | null = null;
     /** Web Audio analyser used to sample the active input stream. */
@@ -90,10 +108,6 @@ export class VoiceRecorderImpl {
     private amplitudeSource: MediaStreamAudioSourceNode | null = null;
     /** Reusable buffer for analyser time-domain samples. */
     private amplitudeSamples: Uint8Array<ArrayBuffer> | null = null;
-    /** Collected data chunks from MediaRecorder. */
-    private chunks: any[] = [];
-    /** Promise resolved when the recorder stops and payload is ready. */
-    private pendingResult: Promise<RecordingData> = neverResolvingPromise();
 
     /**
      * Returns whether the browser can start a recording session.
@@ -126,44 +140,68 @@ export class VoiceRecorderImpl {
      * The selected MIME type is resolved once at start time (using the optional
      * `requirePlaybackSupport` flag from `RecordingOptions`) and reused for the final Blob
      * and file extension to keep the recording payload internally consistent.
+     *
+     * The plugin is reserved before the first `await`, so a second call made while this one is still checking
+     * permissions or waiting for the microphone rejects with `ALREADY_RECORDING`.
      */
     public async startRecording(options?: RecordingOptions): Promise<GenericResponse> {
-        if (this.mediaRecorder != null) {
+        if (this.reservation != null) {
             throw alreadyRecordingError();
         }
-        if (options?.directory && VoiceRecorderImpl.getFilesystem() == null) {
-            // Without the Filesystem plugin the recording could not be written at stop; fail before recording.
-            throw failedToRecordError();
-        }
-        const deviceCanRecord = await VoiceRecorderImpl.canDeviceVoiceRecord(options);
-        if (!deviceCanRecord.value) {
-            throw deviceCannotVoiceRecordError();
-        }
-        const havingPermission = await VoiceRecorderImpl.hasAudioRecordingPermission().catch(() => successResponse());
-        if (!havingPermission.value) {
-            throw missingPermissionError();
-        }
+        const reservation = {};
+        this.reservation = reservation;
+        try {
+            if (options?.directory && VoiceRecorderImpl.getFilesystem() == null) {
+                // Without the Filesystem plugin the recording could not be written at stop; fail before recording.
+                throw failedToRecordError();
+            }
+            const deviceCanRecord = await VoiceRecorderImpl.canDeviceVoiceRecord(options);
+            if (!deviceCanRecord.value) {
+                throw deviceCannotVoiceRecordError();
+            }
+            const havingPermission = await VoiceRecorderImpl.hasAudioRecordingPermission().catch(() => successResponse());
+            if (!havingPermission.value) {
+                throw missingPermissionError();
+            }
 
-        return navigator.mediaDevices
-            .getUserMedia({audio: true})
-            .then((stream) => this.onSuccessfullyStartedRecording(stream, options))
-            .catch(this.onFailedToStartRecording.bind(this));
+            let stream: MediaStream;
+            try {
+                stream = await navigator.mediaDevices.getUserMedia({audio: true});
+            } catch (ignore) {
+                throw failedToRecordError();
+            }
+            this.session = this.createSession(stream, reservation, options);
+            this.startAmplitudeMeter(stream);
+            return successResponse();
+        } catch (error) {
+            this.releaseReservation(reservation);
+            throw error;
+        }
     }
 
-    /** Stops the current recording and resolves the pending payload. */
+    /**
+     * Stops the current recording and resolves the pending payload.
+     *
+     * The browser delivers the last data and the `stop` event after `MediaRecorder.stop()` returns. Until then the
+     * plugin stays reserved: `startRecording()` rejects with `ALREADY_RECORDING`, and pause, resume or another stop
+     * reject with `RECORDING_HAS_NOT_STARTED`. If the event does not arrive within {@link STOP_EVENT_TIMEOUT_MS},
+     * the recording fails with `FAILED_TO_FETCH_RECORDING`. Once the data is delivered the plugin is free again;
+     * saving the payload (file write or base64 conversion, duration read) runs on its own and settles only this
+     * call's promise.
+     */
     public async stopRecording(): Promise<RecordingData> {
-        if (this.mediaRecorder == null) {
+        const session = this.session;
+        if (session == null || session.stopping) {
             throw recordingHasNotStartedError();
         }
         try {
-            this.mediaRecorder.stop();
-            this.mediaRecorder.stream.getTracks().forEach((track) => track.stop());
-            return this.pendingResult;
+            session.stop();
         } catch (ignore) {
+            // No stop event follows a failed stop(), so nothing else would release the session.
+            session.fail(failedToFetchRecordingError());
             throw failedToFetchRecordingError();
-        } finally {
-            this.prepareInstanceForNextOperation();
         }
+        return session.result;
     }
 
     /** Returns whether the browser has microphone permission. */
@@ -203,7 +241,7 @@ export class VoiceRecorderImpl {
 
     /** Pauses the recording session when supported. */
     public pauseRecording(): Promise<GenericResponse> {
-        if (this.mediaRecorder == null) {
+        if (this.mediaRecorder == null || this.session?.stopping) {
             throw recordingHasNotStartedError();
         } else if (this.mediaRecorder.state === 'recording') {
             this.mediaRecorder.pause();
@@ -215,7 +253,7 @@ export class VoiceRecorderImpl {
 
     /** Resumes a paused recording session when supported. */
     public resumeRecording(): Promise<GenericResponse> {
-        if (this.mediaRecorder == null) {
+        if (this.mediaRecorder == null || this.session?.stopping) {
             throw recordingHasNotStartedError();
         } else if (this.mediaRecorder.state === 'paused') {
             this.mediaRecorder.resume();
@@ -329,80 +367,144 @@ export class VoiceRecorderImpl {
         return firstProbably ?? firstMaybe ?? null;
     }
 
-    /** Initializes MediaRecorder and wires up handlers. */
-    private onSuccessfullyStartedRecording(stream: MediaStream, options?: RecordingOptions): GenericResponse {
-        this.pendingResult = new Promise((resolve, reject) => {
-            const mimeType = VoiceRecorderImpl.getSupportedMimeType({
-                requirePlaybackSupport: options?.requirePlaybackSupport,
-            });
+    /** The recorder of the current session, if any. */
+    private get mediaRecorder(): MediaRecorder | null {
+        return this.session?.recorder ?? null;
+    }
+
+    /**
+     * Creates the recorder for `stream` and wires up its handlers. The handlers use this session's own recorder,
+     * chunks and microphone, and release the shared state only while `reservation` is still the current one, so a
+     * late event from an earlier recording cannot touch a newer one. Stops the microphone if no recorder can be made.
+     */
+    private createSession(stream: MediaStream, reservation: object, options?: RecordingOptions): RecordingSession {
+        const mimeType = VoiceRecorderImpl.getSupportedMimeType({
+            requirePlaybackSupport: options?.requirePlaybackSupport,
+        });
+        let recorder: MediaRecorder;
+        try {
             if (mimeType == null) {
-                this.prepareInstanceForNextOperation();
-                reject(failedToRecordError());
+                throw new Error('No supported recording MIME type.');
+            }
+            recorder = new MediaRecorder(stream, {mimeType});
+        } catch (ignore) {
+            VoiceRecorderImpl.stopTracks(stream);
+            throw failedToRecordError();
+        }
+
+        let resolveResult: (data: RecordingData) => void = () => undefined;
+        let rejectResult: (error: Error) => void = () => undefined;
+        const result = new Promise<RecordingData>((resolve, reject) => {
+            resolveResult = resolve;
+            rejectResult = reject;
+        });
+        // A recording can fail before anyone calls stopRecording(); that must not surface as an unhandled rejection.
+        result.catch(() => undefined);
+
+        const chunks: Blob[] = [];
+        let stopping = false;
+        /** True once the browser has delivered the data, or the session has failed: later events are ignored. */
+        let ended = false;
+        let watchdog: ReturnType<typeof setTimeout> | undefined;
+        const release = () => {
+            ended = true;
+            clearTimeout(watchdog);
+            VoiceRecorderImpl.stopTracks(stream);
+            this.releaseReservation(reservation);
+        };
+        const fail = (error: Error) => {
+            if (ended) {
                 return;
             }
+            release();
+            rejectResult(error);
+        };
 
-            this.mediaRecorder = new MediaRecorder(stream, {mimeType});
-            this.startAmplitudeMeter(stream);
-            this.mediaRecorder.onerror = () => {
-                this.prepareInstanceForNextOperation();
-                reject(failedToRecordError());
-            };
-            this.mediaRecorder.onstop = async () => {
-                const mt = this.mediaRecorder?.mimeType ?? mimeType;
-                const blobVoiceRecording = new Blob(this.chunks, {type: mt});
-                if (blobVoiceRecording.size <= 0) {
-                    this.prepareInstanceForNextOperation();
-                    reject(emptyRecordingError());
-                    return;
+        recorder.ondataavailable = (event: BlobEvent) => chunks.push(event.data);
+        recorder.onerror = () => fail(failedToRecordError());
+        recorder.onstop = () => {
+            if (ended) {
+                // The watchdog or an error already ended this recording: do not write anything for it.
+                return;
+            }
+            release();
+            VoiceRecorderImpl.saveRecording(chunks, mimeType, options).then(resolveResult, rejectResult);
+        };
+        recorder.start();
+
+        return {
+            recorder,
+            result,
+            get stopping() {
+                return stopping;
+            },
+            stop: () => {
+                recorder.stop();
+                stopping = true;
+                VoiceRecorderImpl.stopTracks(stream);
+                watchdog = setTimeout(() => fail(failedToFetchRecordingError()), STOP_EVENT_TIMEOUT_MS);
+            },
+            fail,
+        };
+    }
+
+    /** Builds the payload of a delivered recording: writes the file or encodes base64, then reads the duration. */
+    private static async saveRecording(
+        chunks: Blob[],
+        mimeType: keyof typeof POSSIBLE_MIME_TYPES,
+        options?: RecordingOptions,
+    ): Promise<RecordingData> {
+        // Keep the type chosen at start: browsers may report recorder.mimeType in another form.
+        const blobVoiceRecording = new Blob(chunks, {type: mimeType});
+        if (blobVoiceRecording.size <= 0) {
+            throw emptyRecordingError();
+        }
+
+        try {
+            const fileExtension = (POSSIBLE_MIME_TYPES[mimeType] ?? '').replace(/^\./, '');
+            let payload: { uri: string } | { recordDataBase64: Base64String };
+            if (options?.directory) {
+                const subDirectory = options.subDirectory?.match(/^\/?(.+[^/])\/?$/)?.[1] ?? '';
+                const path = `${subDirectory}/recording-${new Date().getTime()}${POSSIBLE_MIME_TYPES[mimeType]}`;
+
+                const filesystem = VoiceRecorderImpl.getFilesystem();
+                if (filesystem == null) {
+                    throw new Error('The Filesystem plugin is no longer registered.');
                 }
+                // RecordingDirectory holds the same string values as the Filesystem Directory enum.
+                const directory = options.directory as Directory;
+                await filesystem.writeFile({
+                    path,
+                    directory,
+                    data: blobVoiceRecording,
+                    recursive: true,
+                });
 
-                try {
-                    const fileExtension = (POSSIBLE_MIME_TYPES[mimeType] ?? '').replace(/^\./, '');
-                    let payload: { uri: string } | { recordDataBase64: Base64String };
-                    if (options?.directory) {
-                        const subDirectory = options.subDirectory?.match(/^\/?(.+[^/])\/?$/)?.[1] ?? '';
-                        const path = `${subDirectory}/recording-${new Date().getTime()}${POSSIBLE_MIME_TYPES[mt]}`;
+                const {uri} = await filesystem.getUri({directory, path});
+                payload = {uri};
+            } else {
+                payload = {recordDataBase64: await VoiceRecorderImpl.blobToBase64(blobVoiceRecording)};
+            }
 
-                        const filesystem = VoiceRecorderImpl.getFilesystem();
-                        if (filesystem == null) {
-                            throw new Error('The Filesystem plugin is no longer registered.');
-                        }
-                        // RecordingDirectory holds the same string values as the Filesystem Directory enum.
-                        const directory = options.directory as Directory;
-                        await filesystem.writeFile({
-                            path,
-                            directory,
-                            data: blobVoiceRecording,
-                            recursive: true,
-                        });
-
-                        const {uri} = await filesystem.getUri({directory, path});
-                        payload = {uri};
-                    } else {
-                        payload = {recordDataBase64: await VoiceRecorderImpl.blobToBase64(blobVoiceRecording)};
-                    }
-
-                    const recordingDuration = await getBlobDuration(blobVoiceRecording);
-                    this.prepareInstanceForNextOperation();
-                    resolve({
-                        value: {
-                            ...payload,
-                            mimeType: mt,
-                            fileExtension,
-                            msDuration: recordingDuration * 1000,
-                        }
-                    });
-                } catch (error) {
-                    // Writing the file, looking up its uri or reading the duration failed: settle the
-                    // pending result instead of leaving stopRecording() hanging.
-                    this.prepareInstanceForNextOperation();
-                    reject(failedToFetchRecordingError(error));
-                }
+            const recordingDuration = await getBlobDuration(blobVoiceRecording);
+            return {
+                value: {
+                    ...payload,
+                    mimeType,
+                    fileExtension,
+                    msDuration: recordingDuration * 1000,
+                },
             };
-            this.mediaRecorder.ondataavailable = (event: any) => this.chunks.push(event.data);
-            this.mediaRecorder.start();
-        });
-        return successResponse();
+        } catch (error) {
+            // Writing the file, looking up its uri or reading the duration failed: settle the
+            // pending result instead of leaving stopRecording() hanging.
+            throw failedToFetchRecordingError(error);
+        }
+    }
+
+    /** Stops every track of `stream`, which turns the microphone off. */
+    private static stopTracks(stream: MediaStream): void {
+        stream.getTracks().forEach((track) => track.stop());
     }
 
     /**
@@ -413,12 +515,6 @@ export class VoiceRecorderImpl {
     private static getFilesystem(): FilesystemPlugin | undefined {
         const plugins = (Capacitor as unknown as {Plugins?: Record<string, unknown>}).Plugins;
         return plugins?.Filesystem as FilesystemPlugin | undefined;
-    }
-
-    /** Handles failures from getUserMedia. */
-    private onFailedToStartRecording(): GenericResponse {
-        this.prepareInstanceForNextOperation();
-        throw failedToRecordError();
     }
 
     /** Converts a Blob payload into a base64 string. */
@@ -464,6 +560,13 @@ export class VoiceRecorderImpl {
         return Math.min(1, Math.max(0, value));
     }
 
+    /** Resets the shared state if `reservation` still owns it; a stale reservation changes nothing. */
+    private releaseReservation(reservation: object): void {
+        if (this.reservation === reservation) {
+            this.prepareInstanceForNextOperation();
+        }
+    }
+
     /** Resets state for the next recording attempt. */
     private prepareInstanceForNextOperation(): void {
         if (this.mediaRecorder != null && this.mediaRecorder.state === 'recording') {
@@ -487,8 +590,7 @@ export class VoiceRecorderImpl {
         this.amplitudeAnalyser = null;
         this.amplitudeSource = null;
         this.amplitudeSamples = null;
-        this.pendingResult = neverResolvingPromise();
-        this.mediaRecorder = null;
-        this.chunks = [];
+        this.session = null;
+        this.reservation = null;
     }
 }

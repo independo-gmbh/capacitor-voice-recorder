@@ -84,6 +84,9 @@ Starts audio recording.
 On success, the promise will resolve to { value: true }.
 On error, the promise will reject with one of the following error codes:
 "MISSING_PERMISSION", "ALREADY_RECORDING", "MICROPHONE_BEING_USED", "DEVICE_CANNOT_VOICE_RECORD", or "FAILED_TO_RECORD".
+On web, `ALREADY_RECORDING` is also returned while another `startRecording` call is still in progress, and after
+`stopRecording` until the browser has handed over the stopped recording (usually a few milliseconds). Await
+`stopRecording` before starting again.
 
 | Param         | Type                                                          | Description                    |
 | ------------- | ------------------------------------------------------------- | ------------------------------ |
@@ -106,6 +109,8 @@ If the function `startRecording` has not been called beforehand, the promise wil
 If the recording has been stopped immediately after it has been started, the promise will reject with `EMPTY_RECORDING`.
 In a case of unknown error, the promise will reject with `FAILED_TO_FETCH_RECORDING`.
 On iOS, if a recording interrupted by the system cannot be merged, the promise will reject with `FAILED_TO_MERGE_RECORDING`.
+On web, if the browser does not hand over the stopped recording within 5 seconds, the promise rejects with
+`FAILED_TO_FETCH_RECORDING`.
 In case of success, the promise resolves to <a href="#recordingdata">RecordingData</a> with the duration in milliseconds, the MIME type, the file extension,
 and either `uri` (when <a href="#recordingoptions">`RecordingOptions.directory`</a> was set) or `recordDataBase64` (otherwise).
 

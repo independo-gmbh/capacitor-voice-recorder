@@ -131,6 +131,11 @@ M4A container with MIME type `audio/mp4` for consistent output across interrupte
 - The Permissions API is not consistently supported; `hasAudioRecordingPermission()` can reject with
   `COULD_NOT_QUERY_PERMISSION_STATUS`. In that case, use `requestAudioRecordingPermission()` or `startRecording()` and
   handle errors.
+- `startRecording()` rejects with `ALREADY_RECORDING` while another `startRecording()` call is still in progress, and
+  after `stopRecording()` until the browser has handed over the stopped recording (usually a few milliseconds). Await
+  `stopRecording()` before you start the next recording. Saving the previous recording does not block the next one.
+  If the browser does not hand over the recording within 5 seconds, `stopRecording()` rejects with
+  `FAILED_TO_FETCH_RECORDING`.
 - By default, the web implementation picks a MIME type that is supported for both recording (`MediaRecorder`) and
   playback (`<audio>`). You can disable the playback probe with `RecordingOptions.requirePlaybackSupport = false` if
   you prefer recorder-only MIME selection.
@@ -216,7 +221,7 @@ try {
 | Code                                | Platform(s)       | Typical cause                                                                   |
 |-------------------------------------|-------------------|---------------------------------------------------------------------------------|
 | `MISSING_PERMISSION`                | iOS, Android, Web | Microphone permission is not granted.                                           |
-| `ALREADY_RECORDING`                 | iOS, Android, Web | `startRecording()` called while already recording.                              |
+| `ALREADY_RECORDING`                 | iOS, Android, Web | `startRecording()` called while recording or while the last one is finishing.   |
 | `DEVICE_CANNOT_VOICE_RECORD`        | iOS, Android, Web | The device or browser cannot record audio.                                      |
 | `FAILED_TO_RECORD`                  | iOS, Android, Web | Recording failed to start or continue.                                          |
 | `RECORDING_HAS_NOT_STARTED`         | iOS, Android, Web | `stopRecording()`, `pauseRecording()`, or `resumeRecording()` called too early. |
