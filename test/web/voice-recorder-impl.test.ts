@@ -19,23 +19,50 @@ jest.mock('../../src/platform/web/get-blob-duration', () => ({
     default: jest.fn(async () => 1.5),
 }));
 
-const createMockStream = () => ({
-    getTracks: () => [
-        { stop: jest.fn() },
-        { stop: jest.fn() },
-    ],
-});
+/** A promise together with the functions that settle it, for holding an async step open in a test. */
+const deferred = <T>() => {
+    let resolve!: (value: T) => void;
+    let reject!: (reason?: unknown) => void;
+    const promise = new Promise<T>((res, rej) => {
+        resolve = res;
+        reject = rej;
+    });
+    return { promise, resolve, reject };
+};
 
+/** Lets pending timers and promise callbacks run until `predicate` holds. */
+const waitFor = async (predicate: () => boolean): Promise<void> => {
+    for (let attempt = 0; attempt < 50 && !predicate(); attempt++) {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    expect(predicate()).toBe(true);
+};
+
+/** A media stream whose tracks stay the same objects, so tests can check that they were stopped. */
+const createMockStream = () => {
+    const tracks = [{ stop: jest.fn() }, { stop: jest.fn() }];
+    return { tracks, getTracks: () => tracks };
+};
+
+/**
+ * Stands in for the browser MediaRecorder. Like browsers, `stop()` changes the state at once but dispatches
+ * the final `dataavailable` and the `stop` event in a later task, after `stop()` has returned. Set
+ * `holdStopEvent` to keep those events back until the test calls `deliverStopEvent()`.
+ */
 class MockMediaRecorder {
     public static isTypeSupported = jest.fn((type: string) => type === 'audio/aac');
+    /** Every recorder created in the current test, in creation order. */
+    public static instances: MockMediaRecorder[] = [];
     public state: 'inactive' | 'recording' | 'paused' = 'inactive';
     public stream: { getTracks: () => { stop: () => void }[] };
     public onerror?: () => void;
     public onstop?: () => void | Promise<void>;
     public ondataavailable?: (event: { data: Blob }) => void;
+    public holdStopEvent = false;
 
     public constructor(stream: { getTracks: () => { stop: () => void }[] }) {
         this.stream = stream;
+        MockMediaRecorder.instances.push(this);
     }
 
     public start(): void {
@@ -44,12 +71,15 @@ class MockMediaRecorder {
 
     public stop(): void {
         this.state = 'inactive';
-        if (this.ondataavailable) {
-            this.ondataavailable({ data: new Blob(['data'], { type: 'audio/aac' }) });
+        if (!this.holdStopEvent) {
+            setTimeout(() => this.deliverStopEvent(), 0);
         }
-        if (this.onstop) {
-            void this.onstop();
-        }
+    }
+
+    /** Dispatches the final `dataavailable` and the `stop` event, as the browser does after `stop()`. */
+    public deliverStopEvent(): void {
+        this.ondataavailable?.({ data: new Blob(['data'], { type: 'audio/aac' }) });
+        void this.onstop?.();
     }
 
     public pause(): void {
@@ -374,6 +404,7 @@ describe('VoiceRecorderImpl recording flow', () => {
         filesystem = createFakeFilesystem();
         pluginRegistry().Filesystem = filesystem;
         (global as any).MediaRecorder = MockMediaRecorder as any;
+        MockMediaRecorder.instances = [];
         (global as any).FileReader = MockFileReader;
         (window as any).AudioContext = MockAudioContext;
         mockCloseAudioContext.mockClear();
@@ -486,6 +517,19 @@ describe('VoiceRecorderImpl recording flow', () => {
         expect(data.value.msDuration).toBe(1500);
     });
 
+    it('keeps the MIME type chosen at start when the browser reports it in another form', async () => {
+        const recorder = new VoiceRecorderImpl();
+
+        await recorder.startRecording({ directory: CACHE, subDirectory: 'voice' });
+        // Browsers may normalize the type string after start(), so it no longer matches the plugin's own key.
+        (MockMediaRecorder.instances[0] as unknown as { mimeType: string }).mimeType = 'audio/aac;codecs=foo';
+        const data = await recorder.stopRecording();
+
+        expect(data.value.uri).toMatch(/^file:\/\/\/cache\/voice\/recording-\d+\.aac$/);
+        expect(data.value.mimeType).toBe('audio/aac');
+        expect(data.value.fileExtension).toBe('aac');
+    });
+
     it('returns normalized current amplitude while recording and zero otherwise', async () => {
         const recorder = new VoiceRecorderImpl();
 
@@ -594,6 +638,224 @@ describe('VoiceRecorderImpl recording flow', () => {
         const recorder = new VoiceRecorderImpl();
         await recorder.startRecording();
         await expect(recorder.startRecording()).rejects.toMatchObject({ message: 'ALREADY_RECORDING', code: 'ALREADY_RECORDING' });
+    });
+
+    it('rejects a second start while the first is still waiting for the microphone', async () => {
+        const access = deferred<ReturnType<typeof createMockStream>>();
+        const getUserMedia = jest.fn().mockReturnValueOnce(access.promise);
+        setNavigatorMediaDevices({ getUserMedia });
+        const recorder = new VoiceRecorderImpl();
+
+        const startA = recorder.startRecording();
+        await expect(recorder.startRecording()).rejects.toMatchObject({
+            message: 'ALREADY_RECORDING',
+            code: 'ALREADY_RECORDING',
+        });
+
+        access.resolve(createMockStream());
+        await expect(startA).resolves.toEqual({ value: true });
+        expect(getUserMedia).toHaveBeenCalledTimes(1);
+        expect(await recorder.getCurrentStatus()).toEqual({ status: 'RECORDING' });
+        expect((await recorder.stopRecording()).value.recordDataBase64).toBe('BASE64_DATA');
+    });
+
+    it('releases only its own reservation when microphone access fails', async () => {
+        const access = deferred<ReturnType<typeof createMockStream>>();
+        const getUserMedia = jest.fn().mockReturnValueOnce(access.promise).mockResolvedValue(createMockStream());
+        setNavigatorMediaDevices({ getUserMedia });
+        const recorder = new VoiceRecorderImpl();
+
+        const startA = recorder.startRecording();
+        await expect(recorder.startRecording()).rejects.toMatchObject({ code: 'ALREADY_RECORDING' });
+
+        access.reject(new Error('NotAllowedError'));
+        await expect(startA).rejects.toMatchObject({ message: 'FAILED_TO_RECORD', code: 'FAILED_TO_RECORD' });
+        expect(await recorder.getCurrentStatus()).toEqual({ status: 'NONE' });
+
+        await expect(recorder.startRecording()).resolves.toEqual({ value: true });
+        expect((await recorder.stopRecording()).value.recordDataBase64).toBe('BASE64_DATA');
+    });
+
+    it('stops the microphone when no recording format is left after access is granted', async () => {
+        const stream = createMockStream();
+        setNavigatorMediaDevices({ getUserMedia: jest.fn().mockResolvedValue(stream) });
+        jest.spyOn(VoiceRecorderImpl, 'getSupportedMimeType').mockReturnValueOnce('audio/aac').mockReturnValueOnce(null);
+        const recorder = new VoiceRecorderImpl();
+
+        await expect(recorder.startRecording()).rejects.toMatchObject({ code: 'FAILED_TO_RECORD' });
+
+        stream.tracks.forEach((track) => expect(track.stop).toHaveBeenCalled());
+        expect(MockMediaRecorder.instances).toHaveLength(0);
+        await expect(recorder.startRecording()).resolves.toEqual({ value: true });
+    });
+
+    it('rejects start, pause, resume and a second stop until the browser delivers the stopped recording', async () => {
+        const recorder = new VoiceRecorderImpl();
+        await recorder.startRecording();
+        const recorderA = MockMediaRecorder.instances[0];
+        recorderA.holdStopEvent = true;
+        const stopSpy = jest.spyOn(recorderA, 'stop');
+
+        const stopA = recorder.stopRecording();
+
+        await expect(recorder.startRecording()).rejects.toMatchObject({
+            message: 'ALREADY_RECORDING',
+            code: 'ALREADY_RECORDING',
+        });
+        const notStarted = { message: 'RECORDING_HAS_NOT_STARTED', code: 'RECORDING_HAS_NOT_STARTED' };
+        // pauseRecording() and resumeRecording() throw synchronously; the async wrapper turns that into a rejection.
+        await expect((async () => recorder.pauseRecording())()).rejects.toMatchObject(notStarted);
+        await expect((async () => recorder.resumeRecording())()).rejects.toMatchObject(notStarted);
+        await expect(recorder.stopRecording()).rejects.toMatchObject(notStarted);
+        expect(stopSpy).toHaveBeenCalledTimes(1);
+
+        recorderA.deliverStopEvent();
+        expect((await stopA).value.recordDataBase64).toBe('BASE64_DATA');
+        await expect(recorder.startRecording()).resolves.toEqual({ value: true });
+    });
+
+    it('fails the stopped recording when the browser does not deliver it in time', async () => {
+        const recorder = new VoiceRecorderImpl();
+        const streamA = createMockStream();
+        setNavigatorMediaDevices({ getUserMedia: jest.fn().mockResolvedValueOnce(streamA).mockResolvedValue(createMockStream()) });
+        await recorder.startRecording({ directory: CACHE });
+        const recorderA = MockMediaRecorder.instances[0];
+        recorderA.holdStopEvent = true;
+
+        jest.useFakeTimers();
+        let stopA: Promise<unknown>;
+        try {
+            stopA = recorder.stopRecording();
+            jest.advanceTimersByTime(5000);
+        } finally {
+            jest.useRealTimers();
+        }
+
+        await expect(stopA).rejects.toMatchObject({
+            message: 'FAILED_TO_FETCH_RECORDING',
+            code: 'FAILED_TO_FETCH_RECORDING',
+        });
+        streamA.tracks.forEach((track) => expect(track.stop).toHaveBeenCalled());
+
+        await expect(recorder.startRecording()).resolves.toEqual({ value: true });
+        // A stop event that arrives after all must neither write A nor touch B.
+        recorderA.deliverStopEvent();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(filesystem.writeFile).not.toHaveBeenCalled();
+        expect(await recorder.getCurrentStatus()).toEqual({ status: 'RECORDING' });
+        expect((await recorder.stopRecording()).value.recordDataBase64).toBe('BASE64_DATA');
+    });
+
+    it('starts the next recording while the previous one is still being written', async () => {
+        const write = deferred<{ uri: string }>();
+        filesystem.writeFile.mockReturnValueOnce(write.promise);
+        const recorder = new VoiceRecorderImpl();
+
+        await recorder.startRecording({ directory: CACHE, subDirectory: 'voice' });
+        const stopA = recorder.stopRecording();
+        await waitFor(() => filesystem.writeFile.mock.calls.length === 1);
+
+        await expect(recorder.startRecording()).resolves.toEqual({ value: true });
+        expect(await recorder.getCurrentStatus()).toEqual({ status: 'RECORDING' });
+
+        write.resolve({ uri: 'unused' });
+        expect((await stopA).value.uri).toMatch(/^file:\/\/\/cache\/voice\/recording-\d+\.aac$/);
+        expect(await recorder.getCurrentStatus()).toEqual({ status: 'RECORDING' });
+
+        const dataB = await recorder.stopRecording();
+        expect(dataB.value.recordDataBase64).toBe('BASE64_DATA');
+        expect('uri' in dataB.value).toBe(false);
+    });
+
+    it('keeps recording normally while a previous write never settles', async () => {
+        filesystem.writeFile.mockReturnValueOnce(new Promise(() => undefined));
+        const recorder = new VoiceRecorderImpl();
+
+        await recorder.startRecording({ directory: CACHE });
+        void recorder.stopRecording();
+        await waitFor(() => filesystem.writeFile.mock.calls.length === 1);
+
+        await expect(recorder.startRecording()).resolves.toEqual({ value: true });
+        expect((await recorder.stopRecording()).value.recordDataBase64).toBe('BASE64_DATA');
+    });
+
+    it('starts the next recording while the previous duration read is pending', async () => {
+        const duration = deferred<number>();
+        (getBlobDuration as jest.Mock).mockReturnValueOnce(duration.promise);
+        const recorder = new VoiceRecorderImpl();
+
+        await recorder.startRecording();
+        const durationReads = (getBlobDuration as jest.Mock).mock.calls.length;
+        const stopA = recorder.stopRecording();
+        await waitFor(() => (getBlobDuration as jest.Mock).mock.calls.length > durationReads);
+
+        await expect(recorder.startRecording()).resolves.toEqual({ value: true });
+
+        duration.resolve(2);
+        expect((await stopA).value.msDuration).toBe(2000);
+        expect((await recorder.stopRecording()).value.msDuration).toBe(1500);
+    });
+
+    it('a late error from the previous recorder does not stop the next recording', async () => {
+        const recorder = new VoiceRecorderImpl();
+        await recorder.startRecording();
+        await recorder.stopRecording();
+
+        await recorder.startRecording();
+        MockMediaRecorder.instances[0].onerror?.();
+
+        expect(await recorder.getCurrentStatus()).toEqual({ status: 'RECORDING' });
+        expect(MockMediaRecorder.instances[1].state).toBe('recording');
+        expect((await recorder.stopRecording()).value.recordDataBase64).toBe('BASE64_DATA');
+    });
+
+    it('releases the microphone when the recorder fails while recording', async () => {
+        const stream = createMockStream();
+        setNavigatorMediaDevices({ getUserMedia: jest.fn().mockResolvedValue(stream) });
+        const recorder = new VoiceRecorderImpl();
+        await recorder.startRecording();
+
+        MockMediaRecorder.instances[0].onerror?.();
+
+        stream.tracks.forEach((track) => expect(track.stop).toHaveBeenCalled());
+        expect(await recorder.getCurrentStatus()).toEqual({ status: 'NONE' });
+        await expect(recorder.startRecording()).resolves.toEqual({ value: true });
+    });
+
+    it('an error before the stop event fails the recording and writes nothing', async () => {
+        const recorder = new VoiceRecorderImpl();
+        await recorder.startRecording({ directory: CACHE });
+        const recorderA = MockMediaRecorder.instances[0];
+        recorderA.holdStopEvent = true;
+
+        const stopA = recorder.stopRecording();
+        recorderA.onerror?.();
+        recorderA.deliverStopEvent();
+
+        await expect(stopA).rejects.toMatchObject({ message: 'FAILED_TO_RECORD', code: 'FAILED_TO_RECORD' });
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(filesystem.writeFile).not.toHaveBeenCalled();
+        await expect(recorder.startRecording()).resolves.toEqual({ value: true });
+    });
+
+    it('cleans up and releases the microphone when MediaRecorder.stop throws', async () => {
+        const stream = createMockStream();
+        setNavigatorMediaDevices({ getUserMedia: jest.fn().mockResolvedValue(stream) });
+        const recorder = new VoiceRecorderImpl();
+        await recorder.startRecording();
+        jest.spyOn(MockMediaRecorder.instances[0], 'stop').mockImplementation(() => {
+            throw new Error('InvalidStateError');
+        });
+        // The cleanup tries stop() once more and logs that it failed.
+        const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+        await expect(recorder.stopRecording()).rejects.toMatchObject({
+            message: 'FAILED_TO_FETCH_RECORDING',
+            code: 'FAILED_TO_FETCH_RECORDING',
+        });
+        expect(warn).toHaveBeenCalledWith('Failed to stop recording during cleanup');
+        stream.tracks.forEach((track) => expect(track.stop).toHaveBeenCalled());
+        await expect(recorder.startRecording()).resolves.toEqual({ value: true });
     });
 
     it('throws when stopping without an active recording', async () => {
