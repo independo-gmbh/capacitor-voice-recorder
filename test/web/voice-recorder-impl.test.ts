@@ -19,23 +19,31 @@ jest.mock('../../src/platform/web/get-blob-duration', () => ({
     default: jest.fn(async () => 1.5),
 }));
 
-const createMockStream = () => ({
-    getTracks: () => [
-        { stop: jest.fn() },
-        { stop: jest.fn() },
-    ],
-});
+/** A media stream whose tracks stay the same objects, so tests can check that they were stopped. */
+const createMockStream = () => {
+    const tracks = [{ stop: jest.fn() }, { stop: jest.fn() }];
+    return { tracks, getTracks: () => tracks };
+};
 
+/**
+ * Stands in for the browser MediaRecorder. Like browsers, `stop()` changes the state at once but dispatches
+ * the final `dataavailable` and the `stop` event in a later task, after `stop()` has returned. Set
+ * `holdStopEvent` to keep those events back until the test calls `deliverStopEvent()`.
+ */
 class MockMediaRecorder {
     public static isTypeSupported = jest.fn((type: string) => type === 'audio/aac');
+    /** Every recorder created in the current test, in creation order. */
+    public static instances: MockMediaRecorder[] = [];
     public state: 'inactive' | 'recording' | 'paused' = 'inactive';
     public stream: { getTracks: () => { stop: () => void }[] };
     public onerror?: () => void;
     public onstop?: () => void | Promise<void>;
     public ondataavailable?: (event: { data: Blob }) => void;
+    public holdStopEvent = false;
 
     public constructor(stream: { getTracks: () => { stop: () => void }[] }) {
         this.stream = stream;
+        MockMediaRecorder.instances.push(this);
     }
 
     public start(): void {
@@ -44,12 +52,15 @@ class MockMediaRecorder {
 
     public stop(): void {
         this.state = 'inactive';
-        if (this.ondataavailable) {
-            this.ondataavailable({ data: new Blob(['data'], { type: 'audio/aac' }) });
+        if (!this.holdStopEvent) {
+            setTimeout(() => this.deliverStopEvent(), 0);
         }
-        if (this.onstop) {
-            void this.onstop();
-        }
+    }
+
+    /** Dispatches the final `dataavailable` and the `stop` event, as the browser does after `stop()`. */
+    public deliverStopEvent(): void {
+        this.ondataavailable?.({ data: new Blob(['data'], { type: 'audio/aac' }) });
+        void this.onstop?.();
     }
 
     public pause(): void {
@@ -374,6 +385,7 @@ describe('VoiceRecorderImpl recording flow', () => {
         filesystem = createFakeFilesystem();
         pluginRegistry().Filesystem = filesystem;
         (global as any).MediaRecorder = MockMediaRecorder as any;
+        MockMediaRecorder.instances = [];
         (global as any).FileReader = MockFileReader;
         (window as any).AudioContext = MockAudioContext;
         mockCloseAudioContext.mockClear();
