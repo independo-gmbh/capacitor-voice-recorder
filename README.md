@@ -6,7 +6,7 @@
 <p align="center">Capacitor plugin for audio recording</p>
 
 <p align="center">
-  <img src="https://img.shields.io/maintenance/yes/2026" alt="Maintenance Badge: until 2026" />
+  <img src="https://img.shields.io/maintenance/yes/2027" alt="Maintenance Badge: until 2027" />
   <a href="https://www.npmjs.com/package/@independo/capacitor-voice-recorder"><img src="https://img.shields.io/npm/l/@independo/capacitor-voice-recorder" alt="License Badge: MIT" /></a>
 <br>
   <a href="https://www.npmjs.com/package/@independo/capacitor-voice-recorder"><img src="https://img.shields.io/npm/dw/@independo/capacitor-voice-recorder" alt="" role="presentation" /></a>
