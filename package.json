@@ -87,7 +87,6 @@
     "fmt": "pnpm run eslint --fix"
   },
   "name": "@independo/capacitor-voice-recorder",
-  "swiftlint": "@ionic/swiftlint-config",
   "license": "MIT",
   "keywords": [
     "capacitor",

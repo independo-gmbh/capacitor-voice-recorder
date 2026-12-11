@@ -7,15 +7,22 @@ final class VoiceRecorderBridgeTests: XCTestCase {
     private final class TestVoiceRecorder: VoiceRecorder {
         private(set) var notifiedEvents: [String] = []
 
-        override func notifyListeners(_ eventName: String, data: [String : Any]?) {
+        override func notifyListeners(_ eventName: String, data: [String: Any]?) {
             notifiedEvents.append(eventName)
         }
+    }
+
+    private struct Rejection {
+        let message: String
+        let code: String?
+        let error: Error?
+        let data: [String: Any]?
     }
 
     private final class PluginCallSpy {
         private final class Storage {
             var resolvedData: [String: Any]?
-            var rejected: (message: String, code: String?, error: Error?, data: [String: Any]?)?
+            var rejected: Rejection?
         }
 
         let call: CAPPluginCall
@@ -38,7 +45,7 @@ final class VoiceRecorderBridgeTests: XCTestCase {
                     onResolve?()
                 },
                 error: { error in
-                    storage.rejected = (
+                    storage.rejected = Rejection(
                         message: error?.message ?? "Unknown error",
                         code: error?.code,
                         error: error?.error,
@@ -53,7 +60,7 @@ final class VoiceRecorderBridgeTests: XCTestCase {
             return storage.resolvedData
         }
 
-        var rejected: (message: String, code: String?, error: Error?, data: [String: Any]?)? {
+        var rejected: Rejection? {
             return storage.rejected
         }
 

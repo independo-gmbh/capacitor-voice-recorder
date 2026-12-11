@@ -388,7 +388,11 @@ final class CustomMediaRecorderTests: XCTestCase {
         XCTAssertEqual(session.setActiveCalls.last, false)
         XCTAssertEqual(session.setCategoryCalls.last, .playback)
     }
+}
 
+// MARK: - Recording format and failed starts
+
+extension CustomMediaRecorderTests {
     func testDefaultRecordingKeepsTheSettingsWithoutABitrate() {
         let factory = AudioRecorderFactorySpy()
         let recorder = CustomMediaRecorder(

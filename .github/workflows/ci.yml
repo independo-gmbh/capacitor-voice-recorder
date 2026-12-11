@@ -47,6 +47,7 @@ jobs:
           cache-dependency-path: pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
       - run: pnpm run lint
+      - run: pnpm run swiftlint
 
   test_web:
     runs-on: ubuntu-latest
