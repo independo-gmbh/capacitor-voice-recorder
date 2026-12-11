@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 
 private let m4aFileExtension = "m4a"
@@ -28,6 +29,11 @@ final class VoiceRecorderService {
     /// Returns whether the device can record audio.
     func canDeviceVoiceRecord() -> Bool {
         return platform.canDeviceVoiceRecord()
+    }
+
+    /// Lists the formats that can be requested; empty when the device cannot record.
+    func getSupportedFormats() -> [RecordingFormat] {
+        return platform.canDeviceVoiceRecord() ? RecordingFormat.allCases : []
     }
 
     /// Returns whether the app has microphone permission.
@@ -90,15 +96,29 @@ final class VoiceRecorderService {
             let sendDataAsBase64 = recorder.options?.directory == nil
             let recordDataBase64 = sendDataAsBase64 ? self.platform.readFileAsBase64(audioFileUrl) : nil
             let uri = sendDataAsBase64 ? nil : audioFileUrl.path
+            let msDuration = self.platform.getDurationMs(audioFileUrl)
+            let fileInfo = self.platform.inspectAudioFile(audioFileUrl)
+            self.recorder = nil
+            if recorder.options?.format == .m4a, let fileInfo = fileInfo, fileInfo.formatID != kAudioFormatMPEG4AAC {
+                // Evidence that the requested format was not produced: never return a different format, and do not
+                // leave the wrong file behind in the caller's directory either.
+                try? FileManager.default.removeItem(at: audioFileUrl)
+                completion(.failure(VoiceRecorderServiceError(code: ErrorCodes.failedToFetchRecording)))
+                return
+            }
             let recordData = RecordData(
                 recordDataBase64: recordDataBase64,
                 mimeType: mimeType,
                 fileExtension: fileExtension,
-                msDuration: self.platform.getDurationMs(audioFileUrl),
-                uri: uri
+                msDuration: msDuration,
+                uri: uri,
+                metadata: RecordingMetadata.make(
+                    info: fileInfo,
+                    sizeBytes: self.platform.fileSizeBytes(audioFileUrl),
+                    msDuration: msDuration
+                )
             )
 
-            self.recorder = nil
             if (sendDataAsBase64 && (recordData.recordDataBase64 ?? "").isEmpty) || recordData.msDuration < 0 {
                 completion(.failure(VoiceRecorderServiceError(code: ErrorCodes.emptyRecording)))
             } else {

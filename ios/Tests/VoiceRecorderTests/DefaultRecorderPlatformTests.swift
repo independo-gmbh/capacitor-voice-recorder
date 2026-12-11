@@ -1,3 +1,4 @@
+import AVFoundation
 import XCTest
 @testable import VoiceRecorder
 
@@ -27,5 +28,38 @@ final class DefaultRecorderPlatformTests: XCTestCase {
         let missing = directory.appendingPathComponent("missing.m4a")
 
         XCTAssertEqual(platform.getDurationMs(missing), -1)
+    }
+
+    func testInspectsAnAacFile() throws {
+        let url = try AudioFixtures.writeToneSegment(seconds: 1.0, in: directory)
+
+        let info = try XCTUnwrap(platform.inspectAudioFile(url))
+
+        XCTAssertEqual(info.formatID, kAudioFormatMPEG4AAC)
+        XCTAssertEqual(info.sampleRate, 44100)
+        XCTAssertEqual(info.channels, 1)
+    }
+
+    func testMeasuresTheEncodedAudioDataWithoutTheContainer() throws {
+        let url = try AudioFixtures.writeToneSegment(seconds: 1.0, in: directory)
+
+        let info = try XCTUnwrap(platform.inspectAudioFile(url))
+
+        let audioDataBytes = try XCTUnwrap(info.audioDataBytes)
+        XCTAssertGreaterThan(audioDataBytes, 0)
+        XCTAssertLessThan(audioDataBytes, platform.fileSizeBytes(url))
+        // The packets include the encoder priming, so they run slightly longer than the 1 s of audio.
+        XCTAssertEqual(try XCTUnwrap(info.audioDataSeconds), 1.0, accuracy: 0.1)
+    }
+
+    func testInspectingAMissingFileReturnsNil() {
+        XCTAssertNil(platform.inspectAudioFile(directory.appendingPathComponent("missing.m4a")))
+    }
+
+    func testFileSizeMatchesTheBytesOnDisk() throws {
+        let url = try AudioFixtures.writeToneSegment(seconds: 1.0, in: directory)
+        let expected = try Data(contentsOf: url).count
+
+        XCTAssertEqual(platform.fileSizeBytes(url), expected)
     }
 }

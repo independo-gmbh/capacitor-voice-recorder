@@ -270,4 +270,66 @@ final class VoiceRecorderBridgeTests: XCTestCase {
 
         XCTAssertEqual(amplitudeCall.resolvedData?["value"] as? Double, 0.42)
     }
+
+    func testStartRecordingRejectsAnUnknownFormatBeforeStarting() {
+        let (plugin, _, recorder) = makePlugin()
+        let callSpy = PluginCallSpy(options: ["format": "mp3"])
+
+        plugin.startRecording(callSpy.call)
+
+        XCTAssertEqual(callSpy.rejected?.message, "FORMAT_NOT_SUPPORTED")
+        XCTAssertEqual(callSpy.rejected?.code, "FORMAT_NOT_SUPPORTED")
+        XCTAssertNil(callSpy.resolvedData)
+        XCTAssertNil(recorder.options)
+    }
+
+    func testStartRecordingRejectsAFormatThatIsNotAString() {
+        let (plugin, _, recorder) = makePlugin()
+        let callSpy = PluginCallSpy(options: ["format": 1])
+
+        plugin.startRecording(callSpy.call)
+
+        XCTAssertEqual(callSpy.rejected?.code, "FORMAT_NOT_SUPPORTED")
+        XCTAssertNil(recorder.options)
+    }
+
+    func testStartRecordingTreatsANullFormatAsOmitted() {
+        let (plugin, _, recorder) = makePlugin()
+        let callSpy = PluginCallSpy(options: ["format": NSNull()])
+
+        plugin.startRecording(callSpy.call)
+
+        XCTAssertEqual(callSpy.resolvedValue as? Bool, true)
+        XCTAssertNil(recorder.options?.format)
+    }
+
+    func testStartRecordingPassesTheRequestedFormat() {
+        let (plugin, _, recorder) = makePlugin()
+        let callSpy = PluginCallSpy(options: ["format": "m4a"])
+
+        plugin.startRecording(callSpy.call)
+
+        XCTAssertEqual(callSpy.resolvedValue as? Bool, true)
+        XCTAssertEqual(recorder.options?.format, .m4a)
+    }
+
+    func testGetSupportedFormatsResolvesM4a() {
+        let (plugin, _, _) = makePlugin()
+        let callSpy = PluginCallSpy()
+
+        plugin.getSupportedFormats(callSpy.call)
+
+        XCTAssertEqual(callSpy.resolvedData?["formats"] as? [String], ["m4a"])
+    }
+
+    func testGetSupportedFormatsIsEmptyWhenTheDeviceCannotRecord() {
+        let platform = VoiceRecorderServiceFixtures.FakePlatform()
+        platform.canRecord = false
+        let (plugin, _, _) = makePlugin(platform: platform)
+        let callSpy = PluginCallSpy()
+
+        plugin.getSupportedFormats(callSpy.call)
+
+        XCTAssertEqual(callSpy.resolvedData?["formats"] as? [String], [])
+    }
 }

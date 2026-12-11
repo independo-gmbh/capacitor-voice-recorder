@@ -1,8 +1,11 @@
 /**
- * @param {Blob | string} blob
- * @returns {Promise<number>} Blob duration in seconds.
+ * Decodes the audio and returns its duration in seconds and its channel count.
+ * The decoded sample rate is not returned: decoding resamples to the context's rate.
+ * @param {Blob | string} blob The audio, as a Blob or base64 string.
  */
-export default async function getBlobDuration(blob: Blob | string): Promise<number> {
+export default async function getBlobAudioInfo(
+    blob: Blob | string,
+): Promise<{ durationSeconds: number; channels: number | null }> {
     // Check for AudioContext or webkitAudioContext (Safari)
     const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
     if (!AudioCtx) {
@@ -18,7 +21,7 @@ export default async function getBlobDuration(blob: Blob | string): Promise<numb
             arrayBuffer = await blob.arrayBuffer();
         }
         const audioBuffer = await audioContext.decodeAudioData(arrayBuffer);
-        return audioBuffer.duration;
+        return { durationSeconds: audioBuffer.duration, channels: audioBuffer.numberOfChannels ?? null };
     } catch (err) {
         throw new Error('Failed to get audio duration (AudioContext may require user interaction or is not supported): ' + (err instanceof Error ? err.message : String(err)));
     } finally {

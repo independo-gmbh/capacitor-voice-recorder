@@ -12,4 +12,5 @@ struct ErrorCodes {
     static let failedToFetchRecording = "FAILED_TO_FETCH_RECORDING"
     static let failedToMergeRecording = "FAILED_TO_MERGE_RECORDING"
     static let couldNotQueryPermissionStatus = "COULD_NOT_QUERY_PERMISSION_STATUS"
+    static let formatNotSupported = "FORMAT_NOT_SUPPORTED"
 }

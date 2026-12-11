@@ -1,4 +1,23 @@
-import { base64ToArrayBuffer } from '../../src/platform/web/get-blob-duration';
+import getBlobAudioInfo, { base64ToArrayBuffer } from '../../src/platform/web/get-blob-duration';
+
+describe('getBlobAudioInfo', () => {
+    const originalAudioContext = (window as any).AudioContext;
+
+    afterEach(() => {
+        (window as any).AudioContext = originalAudioContext;
+    });
+
+    it('returns the decoded duration and channel count and closes the context', async () => {
+        const close = jest.fn().mockResolvedValue(undefined);
+        (window as any).AudioContext = class {
+            public decodeAudioData = jest.fn().mockResolvedValue({ duration: 2.5, numberOfChannels: 2 });
+            public close = close;
+        };
+
+        await expect(getBlobAudioInfo('SGVsbG8=')).resolves.toEqual({ durationSeconds: 2.5, channels: 2 });
+        expect(close).toHaveBeenCalledTimes(1);
+    });
+});
 
 describe('base64ToArrayBuffer', () => {
     it('correctly converts a valid base64 string to ArrayBuffer', () => {

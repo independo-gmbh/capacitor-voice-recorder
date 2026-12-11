@@ -23,6 +23,7 @@ public class VoiceRecorder: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "resumeRecording", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getCurrentStatus", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getCurrentAmplitude", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "getSupportedFormats", returnType: CAPPluginReturnPromise),
     ]
 
     /// Service layer that performs recording operations.
@@ -93,9 +94,18 @@ public class VoiceRecorder: CAPPlugin, CAPBridgedPlugin {
             return
         }
 
+        var format: RecordingFormat?
+        // getString returns nil for a value that is not a string, so read the raw value to reject it as well.
+        if let rawFormat = call.options["format"], !(rawFormat is NSNull) {
+            guard let value = rawFormat as? String, let parsed = RecordingFormat(rawValue: value) else {
+                call.reject(ErrorCodes.formatNotSupported, ErrorCodes.formatNotSupported)
+                return
+            }
+            format = parsed
+        }
         let directory: String? = call.getString("directory")
         let subDirectory: String? = call.getString("subDirectory")
-        let recordOptions = RecordOptions(directory: directory, subDirectory: subDirectory)
+        let recordOptions = RecordOptions(directory: directory, subDirectory: subDirectory, format: format)
         do {
             try service.startRecording(
                 options: recordOptions,
@@ -112,6 +122,12 @@ public class VoiceRecorder: CAPPlugin, CAPBridgedPlugin {
         } catch {
             call.reject(ErrorCodes.failedToRecord, ErrorCodes.failedToRecord, error)
         }
+    }
+
+    /// Lists the formats that `startRecording` can be asked to produce.
+    @objc func getSupportedFormats(_ call: CAPPluginCall) {
+        let formats = service?.getSupportedFormats() ?? []
+        call.resolve(["formats": formats.map { $0.rawValue }])
     }
 
     /// Stops recording and returns the audio payload.

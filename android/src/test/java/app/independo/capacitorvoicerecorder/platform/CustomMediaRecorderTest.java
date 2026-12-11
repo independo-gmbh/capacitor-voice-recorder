@@ -6,6 +6,7 @@ import android.media.AudioManager;
 import android.media.MediaRecorder;
 import app.independo.capacitorvoicerecorder.core.CurrentRecordingStatus;
 import app.independo.capacitorvoicerecorder.core.RecordOptions;
+import app.independo.capacitorvoicerecorder.core.RecordingFormat;
 import java.io.File;
 import org.junit.Rule;
 import org.junit.Test;
@@ -14,7 +15,9 @@ import org.junit.rules.TemporaryFolder;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -351,5 +354,97 @@ public class CustomMediaRecorderTest {
         assertEquals("voice-tests", parentDir.getName());
         assertTrue(parentDir.exists());
         verify(mediaRecorder).setOutputFile(outputFile.getAbsolutePath());
+    }
+
+    @Test
+    public void defaultRecordingKeepsAdtsAt96kbpsWithoutSettingChannels() throws Exception {
+        MediaRecorder mediaRecorder = mock(MediaRecorder.class);
+        CustomMediaRecorder recorder = createRecorder(
+            new RecordOptions(null, null),
+            mediaRecorder,
+            mock(AudioManager.class),
+            tempFolder.newFolder("cache-default-format"),
+            mock(AudioFocusRequest.class)
+        );
+
+        verify(mediaRecorder).setOutputFormat(MediaRecorder.OutputFormat.AAC_ADTS);
+        verify(mediaRecorder).setAudioEncoder(MediaRecorder.AudioEncoder.AAC);
+        verify(mediaRecorder).setAudioEncodingBitRate(96000);
+        verify(mediaRecorder).setAudioSamplingRate(44100);
+        verify(mediaRecorder, never()).setAudioChannels(anyInt());
+        assertTrue(recorder.getOutputFile().getName().endsWith(".aac"));
+    }
+
+    @Test
+    public void m4aRecordingUsesMonoAacInMp4At64kbps() throws Exception {
+        MediaRecorder mediaRecorder = mock(MediaRecorder.class);
+        CustomMediaRecorder recorder = createRecorder(
+            new RecordOptions(null, null, RecordingFormat.M4A),
+            mediaRecorder,
+            mock(AudioManager.class),
+            tempFolder.newFolder("cache-m4a"),
+            mock(AudioFocusRequest.class)
+        );
+
+        verify(mediaRecorder).setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);
+        verify(mediaRecorder).setAudioEncoder(MediaRecorder.AudioEncoder.AAC);
+        verify(mediaRecorder).setAudioEncodingBitRate(64000);
+        verify(mediaRecorder).setAudioSamplingRate(44100);
+        verify(mediaRecorder).setAudioChannels(1);
+        assertTrue(recorder.getOutputFile().getName().endsWith(".m4a"));
+    }
+
+    @Test
+    public void failedPrepareReleasesTheRecorderAndDeletesTheFile() throws Exception {
+        MediaRecorder mediaRecorder = mock(MediaRecorder.class);
+        doThrow(new java.io.IOException("prepare failed")).when(mediaRecorder).prepare();
+        File cacheDir = tempFolder.newFolder("cache-prepare-fail");
+
+        org.junit.Assert.assertThrows(
+            java.io.IOException.class,
+            () -> createRecorder(
+                new RecordOptions(null, null, RecordingFormat.M4A),
+                mediaRecorder,
+                mock(AudioManager.class),
+                cacheDir,
+                mock(AudioFocusRequest.class)
+            )
+        );
+
+        verify(mediaRecorder).release();
+        assertEquals(0, cacheDir.listFiles().length);
+
+        CustomMediaRecorder retry = createRecorder(
+            new RecordOptions(null, null),
+            mock(MediaRecorder.class),
+            mock(AudioManager.class),
+            cacheDir,
+            mock(AudioFocusRequest.class)
+        );
+        retry.startRecording();
+        assertEquals(CurrentRecordingStatus.RECORDING, retry.getCurrentStatus());
+    }
+
+    @Test
+    public void failedStartAbandonsFocusReleasesTheRecorderAndDeletesTheFile() throws Exception {
+        MediaRecorder mediaRecorder = mock(MediaRecorder.class);
+        doThrow(new IllegalStateException("start failed")).when(mediaRecorder).start();
+        AudioManager audioManager = mock(AudioManager.class);
+        AudioFocusRequest focusRequest = mock(AudioFocusRequest.class);
+        File cacheDir = tempFolder.newFolder("cache-start-fail");
+        CustomMediaRecorder recorder = createRecorder(
+            new RecordOptions(null, null, RecordingFormat.M4A),
+            mediaRecorder,
+            audioManager,
+            cacheDir,
+            focusRequest
+        );
+
+        org.junit.Assert.assertThrows(IllegalStateException.class, recorder::startRecording);
+
+        verify(audioManager).abandonAudioFocusRequest(focusRequest);
+        verify(mediaRecorder).release();
+        assertEquals(0, cacheDir.listFiles().length);
+        assertEquals(CurrentRecordingStatus.NONE, recorder.getCurrentStatus());
     }
 }
