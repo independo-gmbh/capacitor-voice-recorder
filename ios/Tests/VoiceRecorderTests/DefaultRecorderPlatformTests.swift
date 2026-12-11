@@ -3,11 +3,11 @@ import XCTest
 @testable import VoiceRecorder
 
 final class DefaultRecorderPlatformTests: XCTestCase {
-    private var directory: URL!
+    private let directory = AudioFixtures.uniqueTemporaryDirectoryURL()
     private let platform = DefaultRecorderPlatform()
 
     override func setUpWithError() throws {
-        directory = try AudioFixtures.makeTemporaryDirectory()
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     }
 
     override func tearDownWithError() throws {

@@ -4,8 +4,8 @@ import Foundation
 struct RecordDataMapper {
     /// Converts record data to the payload shape: duration, MIME type, file extension,
     /// and exactly one of `uri` (as a `file://` URI) or `recordDataBase64`. The metadata fields are always present.
-    static func toDictionary(_ recordData: RecordData) -> Dictionary<String, Any> {
-        var normalized: Dictionary<String, Any> = [
+    static func toDictionary(_ recordData: RecordData) -> [String: Any] {
+        var normalized: [String: Any] = [
             "msDuration": recordData.msDuration,
             "mimeType": recordData.mimeType,
             "fileExtension": recordData.fileExtension,
@@ -14,7 +14,7 @@ struct RecordDataMapper {
             "sampleRate": recordData.metadata.sampleRate ?? NSNull(),
             "channels": recordData.metadata.channels ?? NSNull(),
             "averageBitrate": recordData.metadata.averageBitrate ?? NSNull(),
-            "sizeBytes": recordData.metadata.sizeBytes,
+            "sizeBytes": recordData.metadata.sizeBytes
         ]
 
         if let uri = normalizedUri(from: recordData.uri) {

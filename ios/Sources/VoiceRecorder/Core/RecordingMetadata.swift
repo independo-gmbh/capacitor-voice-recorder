@@ -10,9 +10,9 @@ struct AudioFileInfo {
     /// Channel count of the encoded file.
     let channels: Int?
     /// Bytes of encoded audio in the file, without container structures and padding.
-    var audioDataBytes: Int? = nil
+    var audioDataBytes: Int?
     /// Duration of the encoded audio packets in seconds, encoder priming included, so it matches `audioDataBytes`.
-    var audioDataSeconds: Double? = nil
+    var audioDataSeconds: Double?
 }
 
 /// Properties of a produced recording. A value that cannot be determined is nil.

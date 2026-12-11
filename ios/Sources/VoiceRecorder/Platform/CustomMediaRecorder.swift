@@ -31,17 +31,17 @@ class CustomMediaRecorder: RecorderAdapter {
     private let audioRecorderFactory: AudioRecorderFactory
 
     /// Options provided by the service layer.
-    public var options: RecordOptions?
+    var options: RecordOptions?
     /// Active audio session for recording.
-    private var recordingSession: AudioSessionProtocol!
+    private var recordingSession: AudioSessionProtocol?
     /// Active recorder instance for the current segment.
-    private var audioRecorder: AudioRecorderProtocol!
+    private var audioRecorder: AudioRecorderProtocol?
     /// Base file path for the merged recording.
-    private var baseAudioFilePath: URL!
+    private var baseAudioFilePath: URL?
     /// List of segment files created during interruptions.
     private var audioFileSegments: [URL] = []
     /// Audio session category before recording starts.
-    private var originalRecordingSessionCategory: AVAudioSession.Category!
+    private var originalRecordingSessionCategory: AVAudioSession.Category?
     /// Current recording status.
     private var status = CurrentRecordingStatus.NONE
     /// Notification observer for audio interruptions.
@@ -105,24 +105,27 @@ class CustomMediaRecorder: RecorderAdapter {
     }
 
     /// Starts recording audio and prepares the session.
-    public func startRecording(recordOptions: RecordOptions?) -> Bool {
+    func startRecording(recordOptions: RecordOptions?) -> Bool {
         // Forget earlier segments first: a failed start deletes only files that this start created.
         audioFileSegments = []
         do {
             options = recordOptions
             settings = CustomMediaRecorder.settings(for: recordOptions?.format)
-            recordingSession = audioSessionProvider()
-            originalRecordingSessionCategory = recordingSession.category
-            try recordingSession.setCategory(AVAudioSession.Category.playAndRecord)
-            try recordingSession.setActive(true, options: [])
-            baseAudioFilePath = getDirectoryToSaveAudioFile().appendingPathComponent(
+            let session = audioSessionProvider()
+            recordingSession = session
+            originalRecordingSessionCategory = session.category
+            try session.setCategory(AVAudioSession.Category.playAndRecord)
+            try session.setActive(true, options: [])
+            let outputFile = getDirectoryToSaveAudioFile().appendingPathComponent(
                 "recording-\(Int(Date().timeIntervalSince1970 * 1000)).\(m4aFileExtension)"
             )
-            audioFileSegments = [baseAudioFilePath]
-            audioRecorder = try audioRecorderFactory(baseAudioFilePath, settings)
-            audioRecorder.isMeteringEnabled = true
+            baseAudioFilePath = outputFile
+            audioFileSegments = [outputFile]
+            let recorder = try audioRecorderFactory(outputFile, settings)
+            audioRecorder = recorder
+            recorder.isMeteringEnabled = true
             setupInterruptionHandling()
-            guard audioRecorder.record() else {
+            guard recorder.record() else {
                 rollBackFailedStart()
                 return false
             }
@@ -156,9 +159,9 @@ class CustomMediaRecorder: RecorderAdapter {
     }
 
     /// Stops recording and merges segments if needed.
-    public func stopRecording(completion: @escaping (Bool) -> Void) {
+    func stopRecording(completion: @escaping (Bool) -> Void) {
         removeInterruptionHandling()
-        audioRecorder.stop()
+        audioRecorder?.stop()
 
         let finalizeStop: (Bool) -> Void = { [weak self] success in
             guard let self = self else {
@@ -167,8 +170,10 @@ class CustomMediaRecorder: RecorderAdapter {
             }
 
             do {
-                try self.recordingSession.setActive(false, options: [])
-                try self.recordingSession.setCategory(self.originalRecordingSessionCategory)
+                try self.recordingSession?.setActive(false, options: [])
+                if let originalCategory = self.originalRecordingSessionCategory {
+                    try self.recordingSession?.setCategory(originalCategory)
+                }
             } catch {
             }
 
@@ -195,12 +200,12 @@ class CustomMediaRecorder: RecorderAdapter {
     }
 
     /// Returns the output file for the recording.
-    public func getOutputFile() -> URL {
+    func getOutputFile() -> URL? {
         return baseAudioFilePath
     }
 
     /// Maps directory strings to FileManager search paths.
-    public func getDirectory(directory: String?) -> FileManager.SearchPathDirectory? {
+    func getDirectory(directory: String?) -> FileManager.SearchPathDirectory? {
         if let directory = directory {
             switch directory {
             case "CACHE":
@@ -215,9 +220,9 @@ class CustomMediaRecorder: RecorderAdapter {
     }
 
     /// Pauses recording when currently active.
-    public func pauseRecording() -> Bool {
-        if(status == CurrentRecordingStatus.RECORDING) {
-            audioRecorder.pause()
+    func pauseRecording() -> Bool {
+        if status == CurrentRecordingStatus.RECORDING {
+            audioRecorder?.pause()
             status = CurrentRecordingStatus.PAUSED
             return true
         } else {
@@ -226,8 +231,9 @@ class CustomMediaRecorder: RecorderAdapter {
     }
 
     /// Resumes recording after pause or interruption.
-    public func resumeRecording() -> Bool {
-        if(status == CurrentRecordingStatus.PAUSED || status == CurrentRecordingStatus.INTERRUPTED) {
+    func resumeRecording() -> Bool {
+        if status == CurrentRecordingStatus.PAUSED || status == CurrentRecordingStatus.INTERRUPTED,
+           let recordingSession = recordingSession {
             let wasInterrupted = status == CurrentRecordingStatus.INTERRUPTED
             do {
                 try recordingSession.setActive(true, options: [])
@@ -238,11 +244,12 @@ class CustomMediaRecorder: RecorderAdapter {
                     let segmentPath = directory.appendingPathComponent(
                         "recording-\(timestamp)-segment-\(segmentNumber).\(m4aFileExtension)"
                     )
-                    audioRecorder = try audioRecorderFactory(segmentPath, settings)
-                    audioRecorder.isMeteringEnabled = true
+                    let recorder = try audioRecorderFactory(segmentPath, settings)
+                    recorder.isMeteringEnabled = true
+                    audioRecorder = recorder
                     audioFileSegments.append(segmentPath)
                 }
-                audioRecorder.record()
+                audioRecorder?.record()
                 status = CurrentRecordingStatus.RECORDING
                 return true
             } catch {
@@ -257,12 +264,17 @@ class CustomMediaRecorder: RecorderAdapter {
     }
 
     /// Returns the current recording status.
-    public func getCurrentStatus() -> CurrentRecordingStatus {
+    func getCurrentStatus() -> CurrentRecordingStatus {
         return status
     }
+}
+
+// MARK: - Amplitude, interruptions and segment merging
+
+extension CustomMediaRecorder {
 
     /// Returns the current input amplitude normalized to [0, 1].
-    public func getCurrentAmplitude() -> Double {
+    func getCurrentAmplitude() -> Double {
         guard status == CurrentRecordingStatus.RECORDING, let audioRecorder = audioRecorder else {
             return 0
         }
@@ -313,7 +325,7 @@ class CustomMediaRecorder: RecorderAdapter {
         switch interruptionType {
         case .began:
             if status == CurrentRecordingStatus.RECORDING {
-                audioRecorder.stop()
+                audioRecorder?.stop()
                 status = CurrentRecordingStatus.INTERRUPTED
                 onInterruptionBegan?()
             }
@@ -332,6 +344,10 @@ class CustomMediaRecorder: RecorderAdapter {
     private func mergeAudioSegments(completion: @escaping (Bool) -> Void) {
         if audioFileSegments.count <= 1 {
             completion(true)
+            return
+        }
+        guard let baseAudioFilePath = baseAudioFilePath else {
+            completion(false)
             return
         }
 

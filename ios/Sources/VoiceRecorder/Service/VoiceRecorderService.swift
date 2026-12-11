@@ -90,7 +90,11 @@ final class VoiceRecorderService {
                 return
             }
 
-            let audioFileUrl = recorder.getOutputFile()
+            guard let audioFileUrl = recorder.getOutputFile() else {
+                self.recorder = nil
+                completion(.failure(VoiceRecorderServiceError(code: ErrorCodes.failedToFetchRecording)))
+                return
+            }
             let fileExtension = audioFileUrl.pathExtension.lowercased()
             let mimeType = fileExtension == m4aFileExtension ? mp4AudioMimeType : aacAudioMimeType
             let sendDataAsBase64 = recorder.options?.directory == nil

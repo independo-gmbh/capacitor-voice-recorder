@@ -5,7 +5,14 @@ final class RecordDataMapperTests: XCTestCase {
     private let unknown = RecordingMetadata(codecs: nil, sampleRate: nil, channels: nil, averageBitrate: nil, sizeBytes: 4)
 
     func testPrefersUriAndNormalizesFilePath() {
-        let recordData = RecordData(recordDataBase64: "BASE64", mimeType: "audio/aac", fileExtension: "aac", msDuration: 500, uri: "/tmp/recording.aac", metadata: unknown)
+        let recordData = RecordData(
+            recordDataBase64: "BASE64",
+            mimeType: "audio/aac",
+            fileExtension: "aac",
+            msDuration: 500,
+            uri: "/tmp/recording.aac",
+            metadata: unknown
+        )
 
         let payload = RecordDataMapper.toDictionary(recordData)
 
@@ -15,7 +22,14 @@ final class RecordDataMapperTests: XCTestCase {
     }
 
     func testKeepsFileScheme() {
-        let recordData = RecordData(recordDataBase64: "BASE64", mimeType: "audio/aac", fileExtension: "aac", msDuration: 500, uri: "file:///tmp/recording.aac", metadata: unknown)
+        let recordData = RecordData(
+            recordDataBase64: "BASE64",
+            mimeType: "audio/aac",
+            fileExtension: "aac",
+            msDuration: 500,
+            uri: "file:///tmp/recording.aac",
+            metadata: unknown
+        )
 
         let payload = RecordDataMapper.toDictionary(recordData)
 
@@ -25,7 +39,14 @@ final class RecordDataMapperTests: XCTestCase {
     }
 
     func testUsesBase64WhenUriMissing() {
-        let recordData = RecordData(recordDataBase64: "BASE64", mimeType: "audio/aac", fileExtension: "aac", msDuration: 500, uri: nil, metadata: unknown)
+        let recordData = RecordData(
+            recordDataBase64: "BASE64",
+            mimeType: "audio/aac",
+            fileExtension: "aac",
+            msDuration: 500,
+            uri: nil,
+            metadata: unknown
+        )
 
         let payload = RecordDataMapper.toDictionary(recordData)
 
@@ -46,7 +67,14 @@ final class RecordDataMapperTests: XCTestCase {
 
     func testWritesMetadataFlat() {
         let metadata = RecordingMetadata(codecs: "mp4a.40.2", sampleRate: 44100, channels: 1, averageBitrate: 64000, sizeBytes: 8000)
-        let recordData = RecordData(recordDataBase64: "BASE64", mimeType: "audio/mp4", fileExtension: "m4a", msDuration: 1000, uri: nil, metadata: metadata)
+        let recordData = RecordData(
+            recordDataBase64: "BASE64",
+            mimeType: "audio/mp4",
+            fileExtension: "m4a",
+            msDuration: 1000,
+            uri: nil,
+            metadata: metadata
+        )
 
         let payload = RecordDataMapper.toDictionary(recordData)
 
@@ -58,7 +86,14 @@ final class RecordDataMapperTests: XCTestCase {
     }
 
     func testKeepsUnknownMetadataAsNull() {
-        let recordData = RecordData(recordDataBase64: "BASE64", mimeType: "audio/mp4", fileExtension: "m4a", msDuration: 0, uri: nil, metadata: unknown)
+        let recordData = RecordData(
+            recordDataBase64: "BASE64",
+            mimeType: "audio/mp4",
+            fileExtension: "m4a",
+            msDuration: 0,
+            uri: nil,
+            metadata: unknown
+        )
 
         let payload = RecordDataMapper.toDictionary(recordData)
 

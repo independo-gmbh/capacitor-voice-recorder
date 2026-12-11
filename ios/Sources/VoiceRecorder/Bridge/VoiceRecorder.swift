@@ -23,24 +23,26 @@ public class VoiceRecorder: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "resumeRecording", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getCurrentStatus", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getCurrentAmplitude", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "getSupportedFormats", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "getSupportedFormats", returnType: CAPPluginReturnPromise)
     ]
 
     /// Service layer that performs recording operations.
     private var service: VoiceRecorderService?
     /// Permission requester used by the bridge.
     private var permissionRequester: PermissionRequester = { completion in
+        // swiftlint:disable:next todo
         // TODO(capacitor-ios-17): replace with AVAudioApplication.requestRecordPermission(completionHandler:) once the Capacitor iOS minimum is 17.
         AVAudioSession.sharedInstance().requestRecordPermission(completion)
     }
     /// Permission status provider used by the bridge.
     private var permissionStatusProvider: PermissionStatusProvider = {
+        // swiftlint:disable:next todo
         // TODO(capacitor-ios-17): replace with AVAudioApplication.shared.recordPermission once the Capacitor iOS minimum is 17.
         AVAudioSession.sharedInstance().recordPermission
     }
 
     /// Initializes dependencies after the plugin loads.
-    public override func load() {
+    override public func load() {
         super.load()
         service = VoiceRecorderService(
             platform: DefaultRecorderPlatform(),

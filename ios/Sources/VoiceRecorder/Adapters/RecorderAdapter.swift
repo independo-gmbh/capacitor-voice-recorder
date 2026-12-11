@@ -21,6 +21,6 @@ protocol RecorderAdapter: AnyObject {
     func getCurrentStatus() -> CurrentRecordingStatus
     /// Returns the current input amplitude normalized to [0, 1].
     func getCurrentAmplitude() -> Double
-    /// Returns the output file for the current session.
-    func getOutputFile() -> URL
+    /// Returns the output file for the current session, or nil when no recording has started.
+    func getOutputFile() -> URL?
 }

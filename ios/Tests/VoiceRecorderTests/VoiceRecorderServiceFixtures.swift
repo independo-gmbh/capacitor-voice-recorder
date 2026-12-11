@@ -37,7 +37,7 @@ final class VoiceRecorderServiceFixtures {
         var options: RecordOptions?
         var onInterruptionBegan: (() -> Void)?
         var onInterruptionEnded: (() -> Void)?
-        var outputFile: URL = URL(fileURLWithPath: "/tmp/recording.m4a")
+        var outputFile: URL? = URL(fileURLWithPath: "/tmp/recording.m4a")
         var status: CurrentRecordingStatus = .NONE
         var stopSuccess = true
         var startSuccess = true
@@ -80,7 +80,7 @@ final class VoiceRecorderServiceFixtures {
             return amplitude
         }
 
-        func getOutputFile() -> URL {
+        func getOutputFile() -> URL? {
             return outputFile
         }
     }

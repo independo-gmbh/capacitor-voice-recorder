@@ -4,10 +4,10 @@ import Foundation
 struct RecordOptions {
 
     /// Directory name provided by the caller.
-    public let directory: String?
+    let directory: String?
     /// Subdirectory name provided by the caller.
-    public let subDirectory: String?
+    let subDirectory: String?
     /// Requested output format, or nil for the default.
-    public var format: RecordingFormat? = nil
+    var format: RecordingFormat?
 
 }

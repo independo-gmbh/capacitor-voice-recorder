@@ -22,10 +22,10 @@ private final class FailingPlacementFileManager: FileManager {
 }
 
 final class AudioSegmentMergerTests: XCTestCase {
-    private var directory: URL!
+    private let directory = AudioFixtures.uniqueTemporaryDirectoryURL()
 
     override func setUpWithError() throws {
-        directory = try AudioFixtures.makeTemporaryDirectory()
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     }
 
     override func tearDownWithError() throws {

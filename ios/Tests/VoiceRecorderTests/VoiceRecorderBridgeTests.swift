@@ -3,83 +3,83 @@ import Capacitor
 import XCTest
 @testable import VoiceRecorder
 
+private final class TestVoiceRecorder: VoiceRecorder {
+    private(set) var notifiedEvents: [String] = []
+
+    override func notifyListeners(_ eventName: String, data: [String: Any]?) {
+        notifiedEvents.append(eventName)
+    }
+}
+
+private struct Rejection {
+    let message: String
+    let code: String?
+    let error: Error?
+    let data: [String: Any]?
+}
+
+private final class PluginCallSpy {
+    private final class Storage {
+        var resolvedData: [String: Any]?
+        var rejected: Rejection?
+    }
+
+    let call: CAPPluginCall
+    private let storage: Storage
+
+    init(
+        options: [String: Any] = [:],
+        methodName: String = "test",
+        onResolve: (() -> Void)? = nil,
+        onReject: (() -> Void)? = nil
+    ) {
+        let storage = Storage()
+        self.storage = storage
+        call = CAPPluginCall(
+            callbackId: "callback",
+            methodName: methodName,
+            options: options,
+            success: { result, _ in
+                storage.resolvedData = result?.data
+                onResolve?()
+            },
+            error: { error in
+                storage.rejected = Rejection(
+                    message: error?.message ?? "Unknown error",
+                    code: error?.code,
+                    error: error?.error,
+                    data: error?.data
+                )
+                onReject?()
+            }
+        )
+    }
+
+    var resolvedData: [String: Any]? {
+        return storage.resolvedData
+    }
+
+    var rejected: Rejection? {
+        return storage.rejected
+    }
+
+    var resolvedValue: Any? {
+        return resolvedData?["value"]
+    }
+
+    var resolvedPayload: [String: Any]? {
+        return resolvedValue as? [String: Any]
+    }
+}
+
 final class VoiceRecorderBridgeTests: XCTestCase {
-    private final class TestVoiceRecorder: VoiceRecorder {
-        private(set) var notifiedEvents: [String] = []
-
-        override func notifyListeners(_ eventName: String, data: [String: Any]?) {
-            notifiedEvents.append(eventName)
-        }
-    }
-
-    private struct Rejection {
-        let message: String
-        let code: String?
-        let error: Error?
-        let data: [String: Any]?
-    }
-
-    private final class PluginCallSpy {
-        private final class Storage {
-            var resolvedData: [String: Any]?
-            var rejected: Rejection?
-        }
-
-        let call: CAPPluginCall
-        private let storage: Storage
-
-        init(
-            options: [String: Any] = [:],
-            methodName: String = "test",
-            onResolve: (() -> Void)? = nil,
-            onReject: (() -> Void)? = nil
-        ) {
-            let storage = Storage()
-            self.storage = storage
-            call = CAPPluginCall(
-                callbackId: "callback",
-                methodName: methodName,
-                options: options,
-                success: { result, _ in
-                    storage.resolvedData = result?.data
-                    onResolve?()
-                },
-                error: { error in
-                    storage.rejected = Rejection(
-                        message: error?.message ?? "Unknown error",
-                        code: error?.code,
-                        error: error?.error,
-                        data: error?.data
-                    )
-                    onReject?()
-                }
-            )
-        }
-
-        var resolvedData: [String: Any]? {
-            return storage.resolvedData
-        }
-
-        var rejected: Rejection? {
-            return storage.rejected
-        }
-
-        var resolvedValue: Any? {
-            return resolvedData?["value"]
-        }
-
-        var resolvedPayload: [String: Any]? {
-            return resolvedValue as? [String: Any]
-        }
-    }
-
     private func makePlugin(
         platform: VoiceRecorderServiceFixtures.FakePlatform = VoiceRecorderServiceFixtures.FakePlatform(),
         recorder: VoiceRecorderServiceFixtures.FakeRecorder = VoiceRecorderServiceFixtures.FakeRecorder(),
         permissionGranted: Bool = true,
         permissionRequester: PermissionRequester? = nil,
         permissionStatusProvider: PermissionStatusProvider? = nil
-    ) -> (TestVoiceRecorder, VoiceRecorderServiceFixtures.FakePlatform, VoiceRecorderServiceFixtures.FakeRecorder) {
+    ) -> (TestVoiceRecorder, VoiceRecorderServiceFixtures.FakeRecorder) {
         let service = VoiceRecorderServiceFixtures.makeService(
             platform: platform,
             recorder: recorder,
@@ -91,14 +91,14 @@ final class VoiceRecorderBridgeTests: XCTestCase {
             permissionRequester: permissionRequester,
             permissionStatusProvider: permissionStatusProvider
         )
-        return (plugin, platform, recorder)
+        return (plugin, recorder)
     }
 
     func testCanDeviceVoiceRecordResolvesValue() {
         let platform = VoiceRecorderServiceFixtures.FakePlatform()
         platform.canRecord = true
         let recorder = VoiceRecorderServiceFixtures.FakeRecorder()
-        let (plugin, _, _) = makePlugin(platform: platform, recorder: recorder)
+        let (plugin, _) = makePlugin(platform: platform, recorder: recorder)
         let callSpy = PluginCallSpy()
 
         plugin.canDeviceVoiceRecord(callSpy.call)
@@ -108,7 +108,7 @@ final class VoiceRecorderBridgeTests: XCTestCase {
     }
 
     func testHasAudioRecordingPermissionResolvesValue() {
-        let (plugin, _, _) = makePlugin(permissionGranted: false)
+        let (plugin, _) = makePlugin(permissionGranted: false)
         let callSpy = PluginCallSpy()
 
         plugin.hasAudioRecordingPermission(callSpy.call)
@@ -136,7 +136,7 @@ final class VoiceRecorderBridgeTests: XCTestCase {
     }
 
     func testStartRecordingResolvesAndNotifiesInterruptionEvents() {
-        let (plugin, _, recorder) = makePlugin()
+        let (plugin, recorder) = makePlugin()
         let callSpy = PluginCallSpy(options: [
             "directory": "CACHE",
             "subDirectory": "voice-tests"
@@ -160,7 +160,7 @@ final class VoiceRecorderBridgeTests: XCTestCase {
         let platform = VoiceRecorderServiceFixtures.FakePlatform()
         platform.canRecord = false
         let recorder = VoiceRecorderServiceFixtures.FakeRecorder()
-        let (plugin, _, _) = makePlugin(platform: platform, recorder: recorder)
+        let (plugin, _) = makePlugin(platform: platform, recorder: recorder)
         let callSpy = PluginCallSpy()
 
         plugin.startRecording(callSpy.call)
@@ -175,7 +175,7 @@ final class VoiceRecorderBridgeTests: XCTestCase {
         platform.base64Payload = "BASE64"
         platform.durationMs = 1234
         let recorder = VoiceRecorderServiceFixtures.FakeRecorder()
-        let (plugin, _, _) = makePlugin(platform: platform, recorder: recorder)
+        let (plugin, _) = makePlugin(platform: platform, recorder: recorder)
         let startCall = PluginCallSpy()
         plugin.startRecording(startCall.call)
 
@@ -201,7 +201,7 @@ final class VoiceRecorderBridgeTests: XCTestCase {
         let platform = VoiceRecorderServiceFixtures.FakePlatform()
         platform.durationMs = 2000
         let recorder = VoiceRecorderServiceFixtures.FakeRecorder()
-        let (plugin, _, _) = makePlugin(platform: platform, recorder: recorder)
+        let (plugin, _) = makePlugin(platform: platform, recorder: recorder)
         let startCall = PluginCallSpy(options: [
             "directory": "CACHE"
         ])
@@ -228,7 +228,7 @@ final class VoiceRecorderBridgeTests: XCTestCase {
     func testStopRecordingRejectsOnFailure() {
         let recorder = VoiceRecorderServiceFixtures.FakeRecorder()
         recorder.stopSuccess = false
-        let (plugin, _, _) = makePlugin(recorder: recorder)
+        let (plugin, _) = makePlugin(recorder: recorder)
         let startCall = PluginCallSpy()
         plugin.startRecording(startCall.call)
 
@@ -255,7 +255,7 @@ final class VoiceRecorderBridgeTests: XCTestCase {
     }
 
     func testGetCurrentStatusResolvesStatus() {
-        let (plugin, _, _) = makePlugin()
+        let (plugin, _) = makePlugin()
         let startCall = PluginCallSpy()
         plugin.startRecording(startCall.call)
         let statusCall = PluginCallSpy()
@@ -267,7 +267,7 @@ final class VoiceRecorderBridgeTests: XCTestCase {
     }
 
     func testGetCurrentAmplitudeResolvesValue() {
-        let (plugin, _, recorder) = makePlugin()
+        let (plugin, recorder) = makePlugin()
         recorder.amplitude = 0.42
         let startCall = PluginCallSpy()
         plugin.startRecording(startCall.call)
@@ -279,7 +279,7 @@ final class VoiceRecorderBridgeTests: XCTestCase {
     }
 
     func testStartRecordingRejectsAnUnknownFormatBeforeStarting() {
-        let (plugin, _, recorder) = makePlugin()
+        let (plugin, recorder) = makePlugin()
         let callSpy = PluginCallSpy(options: ["format": "mp3"])
 
         plugin.startRecording(callSpy.call)
@@ -291,7 +291,7 @@ final class VoiceRecorderBridgeTests: XCTestCase {
     }
 
     func testStartRecordingRejectsAFormatThatIsNotAString() {
-        let (plugin, _, recorder) = makePlugin()
+        let (plugin, recorder) = makePlugin()
         let callSpy = PluginCallSpy(options: ["format": 1])
 
         plugin.startRecording(callSpy.call)
@@ -301,7 +301,7 @@ final class VoiceRecorderBridgeTests: XCTestCase {
     }
 
     func testStartRecordingTreatsANullFormatAsOmitted() {
-        let (plugin, _, recorder) = makePlugin()
+        let (plugin, recorder) = makePlugin()
         let callSpy = PluginCallSpy(options: ["format": NSNull()])
 
         plugin.startRecording(callSpy.call)
@@ -311,7 +311,7 @@ final class VoiceRecorderBridgeTests: XCTestCase {
     }
 
     func testStartRecordingPassesTheRequestedFormat() {
-        let (plugin, _, recorder) = makePlugin()
+        let (plugin, recorder) = makePlugin()
         let callSpy = PluginCallSpy(options: ["format": "m4a"])
 
         plugin.startRecording(callSpy.call)
@@ -321,7 +321,7 @@ final class VoiceRecorderBridgeTests: XCTestCase {
     }
 
     func testGetSupportedFormatsResolvesM4a() {
-        let (plugin, _, _) = makePlugin()
+        let (plugin, _) = makePlugin()
         let callSpy = PluginCallSpy()
 
         plugin.getSupportedFormats(callSpy.call)
@@ -332,7 +332,7 @@ final class VoiceRecorderBridgeTests: XCTestCase {
     func testGetSupportedFormatsIsEmptyWhenTheDeviceCannotRecord() {
         let platform = VoiceRecorderServiceFixtures.FakePlatform()
         platform.canRecord = false
-        let (plugin, _, _) = makePlugin(platform: platform)
+        let (plugin, _) = makePlugin(platform: platform)
         let callSpy = PluginCallSpy()
 
         plugin.getSupportedFormats(callSpy.call)
