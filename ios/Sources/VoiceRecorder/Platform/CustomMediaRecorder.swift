@@ -31,17 +31,17 @@ class CustomMediaRecorder: RecorderAdapter {
     private let audioRecorderFactory: AudioRecorderFactory
 
     /// Options provided by the service layer.
-    public var options: RecordOptions?
+    var options: RecordOptions?
     /// Active audio session for recording.
-    private var recordingSession: AudioSessionProtocol!
+    private var recordingSession: AudioSessionProtocol?
     /// Active recorder instance for the current segment.
-    private var audioRecorder: AudioRecorderProtocol!
+    private var audioRecorder: AudioRecorderProtocol?
     /// Base file path for the merged recording.
-    private var baseAudioFilePath: URL!
+    private var baseAudioFilePath: URL?
     /// List of segment files created during interruptions.
     private var audioFileSegments: [URL] = []
     /// Audio session category before recording starts.
-    private var originalRecordingSessionCategory: AVAudioSession.Category!
+    private var originalRecordingSessionCategory: AVAudioSession.Category?
     /// Current recording status.
     private var status = CurrentRecordingStatus.NONE
     /// Notification observer for audio interruptions.
@@ -51,13 +51,25 @@ class CustomMediaRecorder: RecorderAdapter {
     /// Callback invoked when interruptions end.
     var onInterruptionEnded: (() -> Void)?
 
-    /// Recorder settings used for all segments.
-    private let settings: [String: Any] = [
-        AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
-        AVSampleRateKey: 44100,
-        AVNumberOfChannelsKey: 1,
-        AVEncoderAudioQualityKey: AVAudioQuality.high.rawValue
-    ]
+    /// Target bitrate of an m4a recording in bits per second.
+    static let m4aBitRate = 64000
+
+    /// Recorder settings chosen at start and used for every segment of the recording.
+    private var settings: [String: Any] = CustomMediaRecorder.settings(for: nil)
+
+    /// Returns the recorder settings for `format`: AAC, 44.1 kHz, mono, plus a pinned bitrate for m4a.
+    static func settings(for format: RecordingFormat?) -> [String: Any] {
+        var settings: [String: Any] = [
+            AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
+            AVSampleRateKey: 44100,
+            AVNumberOfChannelsKey: 1,
+            AVEncoderAudioQualityKey: AVAudioQuality.high.rawValue
+        ]
+        if format == .m4a {
+            settings[AVEncoderBitRateKey] = m4aBitRate
+        }
+        return settings
+    }
 
     init(
         audioSessionProvider: @escaping () -> AudioSessionProtocol = { AVAudioSession.sharedInstance() },
@@ -93,32 +105,63 @@ class CustomMediaRecorder: RecorderAdapter {
     }
 
     /// Starts recording audio and prepares the session.
-    public func startRecording(recordOptions: RecordOptions?) -> Bool {
+    func startRecording(recordOptions: RecordOptions?) -> Bool {
+        // Forget earlier segments first: a failed start deletes only files that this start created.
+        audioFileSegments = []
         do {
             options = recordOptions
-            recordingSession = audioSessionProvider()
-            originalRecordingSessionCategory = recordingSession.category
-            try recordingSession.setCategory(AVAudioSession.Category.playAndRecord)
-            try recordingSession.setActive(true, options: [])
-            baseAudioFilePath = getDirectoryToSaveAudioFile().appendingPathComponent(
+            settings = CustomMediaRecorder.settings(for: recordOptions?.format)
+            let session = audioSessionProvider()
+            recordingSession = session
+            originalRecordingSessionCategory = session.category
+            try session.setCategory(AVAudioSession.Category.playAndRecord)
+            try session.setActive(true, options: [])
+            let outputFile = getDirectoryToSaveAudioFile().appendingPathComponent(
                 "recording-\(Int(Date().timeIntervalSince1970 * 1000)).\(m4aFileExtension)"
             )
-            audioFileSegments = [baseAudioFilePath]
-            audioRecorder = try audioRecorderFactory(baseAudioFilePath, settings)
-            audioRecorder.isMeteringEnabled = true
+            baseAudioFilePath = outputFile
+            audioFileSegments = [outputFile]
+            let recorder = try audioRecorderFactory(outputFile, settings)
+            audioRecorder = recorder
+            recorder.isMeteringEnabled = true
             setupInterruptionHandling()
-            audioRecorder.record()
+            guard recorder.record() else {
+                rollBackFailedStart()
+                return false
+            }
             status = CurrentRecordingStatus.RECORDING
             return true
         } catch {
+            rollBackFailedStart()
             return false
         }
     }
 
-    /// Stops recording and merges segments if needed.
-    public func stopRecording(completion: @escaping (Bool) -> Void) {
+    /// Undoes a start that failed part-way: restores the audio session and removes any incomplete output, so a
+    /// retry, for example with the default format, starts clean.
+    private func rollBackFailedStart() {
         removeInterruptionHandling()
-        audioRecorder.stop()
+        audioRecorder?.stop()
+        audioRecorder = nil
+        if let recordingSession = recordingSession {
+            try? recordingSession.setActive(false, options: [])
+            if let originalCategory = originalRecordingSessionCategory {
+                try? recordingSession.setCategory(originalCategory)
+            }
+        }
+        for segment in audioFileSegments {
+            try? FileManager.default.removeItem(at: segment)
+        }
+        audioFileSegments = []
+        originalRecordingSessionCategory = nil
+        recordingSession = nil
+        status = CurrentRecordingStatus.NONE
+    }
+
+    /// Stops recording and merges segments if needed.
+    func stopRecording(completion: @escaping (Bool) -> Void) {
+        removeInterruptionHandling()
+        audioRecorder?.stop()
 
         let finalizeStop: (Bool) -> Void = { [weak self] success in
             guard let self = self else {
@@ -127,8 +170,10 @@ class CustomMediaRecorder: RecorderAdapter {
             }
 
             do {
-                try self.recordingSession.setActive(false, options: [])
-                try self.recordingSession.setCategory(self.originalRecordingSessionCategory)
+                try self.recordingSession?.setActive(false, options: [])
+                if let originalCategory = self.originalRecordingSessionCategory {
+                    try self.recordingSession?.setCategory(originalCategory)
+                }
             } catch {
             }
 
@@ -155,12 +200,12 @@ class CustomMediaRecorder: RecorderAdapter {
     }
 
     /// Returns the output file for the recording.
-    public func getOutputFile() -> URL {
+    func getOutputFile() -> URL? {
         return baseAudioFilePath
     }
 
     /// Maps directory strings to FileManager search paths.
-    public func getDirectory(directory: String?) -> FileManager.SearchPathDirectory? {
+    func getDirectory(directory: String?) -> FileManager.SearchPathDirectory? {
         if let directory = directory {
             switch directory {
             case "CACHE":
@@ -175,9 +220,9 @@ class CustomMediaRecorder: RecorderAdapter {
     }
 
     /// Pauses recording when currently active.
-    public func pauseRecording() -> Bool {
-        if(status == CurrentRecordingStatus.RECORDING) {
-            audioRecorder.pause()
+    func pauseRecording() -> Bool {
+        if status == CurrentRecordingStatus.RECORDING {
+            audioRecorder?.pause()
             status = CurrentRecordingStatus.PAUSED
             return true
         } else {
@@ -186,8 +231,9 @@ class CustomMediaRecorder: RecorderAdapter {
     }
 
     /// Resumes recording after pause or interruption.
-    public func resumeRecording() -> Bool {
-        if(status == CurrentRecordingStatus.PAUSED || status == CurrentRecordingStatus.INTERRUPTED) {
+    func resumeRecording() -> Bool {
+        if status == CurrentRecordingStatus.PAUSED || status == CurrentRecordingStatus.INTERRUPTED,
+           let recordingSession = recordingSession {
             let wasInterrupted = status == CurrentRecordingStatus.INTERRUPTED
             do {
                 try recordingSession.setActive(true, options: [])
@@ -198,11 +244,12 @@ class CustomMediaRecorder: RecorderAdapter {
                     let segmentPath = directory.appendingPathComponent(
                         "recording-\(timestamp)-segment-\(segmentNumber).\(m4aFileExtension)"
                     )
-                    audioRecorder = try audioRecorderFactory(segmentPath, settings)
-                    audioRecorder.isMeteringEnabled = true
+                    let recorder = try audioRecorderFactory(segmentPath, settings)
+                    recorder.isMeteringEnabled = true
+                    audioRecorder = recorder
                     audioFileSegments.append(segmentPath)
                 }
-                audioRecorder.record()
+                audioRecorder?.record()
                 status = CurrentRecordingStatus.RECORDING
                 return true
             } catch {
@@ -217,12 +264,17 @@ class CustomMediaRecorder: RecorderAdapter {
     }
 
     /// Returns the current recording status.
-    public func getCurrentStatus() -> CurrentRecordingStatus {
+    func getCurrentStatus() -> CurrentRecordingStatus {
         return status
     }
+}
+
+// MARK: - Amplitude, interruptions and segment merging
+
+extension CustomMediaRecorder {
 
     /// Returns the current input amplitude normalized to [0, 1].
-    public func getCurrentAmplitude() -> Double {
+    func getCurrentAmplitude() -> Double {
         guard status == CurrentRecordingStatus.RECORDING, let audioRecorder = audioRecorder else {
             return 0
         }
@@ -273,7 +325,7 @@ class CustomMediaRecorder: RecorderAdapter {
         switch interruptionType {
         case .began:
             if status == CurrentRecordingStatus.RECORDING {
-                audioRecorder.stop()
+                audioRecorder?.stop()
                 status = CurrentRecordingStatus.INTERRUPTED
                 onInterruptionBegan?()
             }
@@ -292,6 +344,10 @@ class CustomMediaRecorder: RecorderAdapter {
     private func mergeAudioSegments(completion: @escaping (Bool) -> Void) {
         if audioFileSegments.count <= 1 {
             completion(true)
+            return
+        }
+        guard let baseAudioFilePath = baseAudioFilePath else {
+            completion(false)
             return
         }
 

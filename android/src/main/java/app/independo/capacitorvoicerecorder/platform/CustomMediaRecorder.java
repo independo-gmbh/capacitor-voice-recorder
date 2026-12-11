@@ -8,6 +8,7 @@ import android.media.MediaRecorder;
 import android.os.Environment;
 import app.independo.capacitorvoicerecorder.adapters.RecorderAdapter;
 import app.independo.capacitorvoicerecorder.core.CurrentRecordingStatus;
+import app.independo.capacitorvoicerecorder.core.OutputSpec;
 import app.independo.capacitorvoicerecorder.core.RecordOptions;
 import java.io.File;
 import java.io.IOException;
@@ -165,18 +166,44 @@ public class CustomMediaRecorder implements AudioManager.OnAudioFocusChangeListe
 
     /** Configures the MediaRecorder with audio settings. */
     private void generateMediaRecorder() throws IOException {
+        OutputSpec spec = OutputSpec.forFormat(options.format());
         mediaRecorder = mediaRecorderFactory.create();
-        mediaRecorder.setAudioSource(MediaRecorder.AudioSource.MIC);
-        mediaRecorder.setOutputFormat(MediaRecorder.OutputFormat.AAC_ADTS);
-        mediaRecorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC);
-        mediaRecorder.setAudioEncodingBitRate(96000);
-        mediaRecorder.setAudioSamplingRate(44100);
-        setRecorderOutputFile();
-        mediaRecorder.prepare();
+        try {
+            mediaRecorder.setAudioSource(MediaRecorder.AudioSource.MIC);
+            mediaRecorder.setOutputFormat(spec.outputFormat());
+            mediaRecorder.setAudioEncoder(spec.audioEncoder());
+            mediaRecorder.setAudioEncodingBitRate(spec.bitRate());
+            mediaRecorder.setAudioSamplingRate(spec.sampleRate());
+            if (spec.channels() != null) {
+                mediaRecorder.setAudioChannels(spec.channels());
+            }
+            setRecorderOutputFile("." + spec.fileExtension());
+            mediaRecorder.prepare();
+        } catch (IOException | RuntimeException exp) {
+            // The caller never gets this recorder, so nothing else would release it or delete its file.
+            releaseAfterFailure();
+            throw exp;
+        }
     }
 
-    /** Picks a directory and allocates the output file for this session. */
-    private void setRecorderOutputFile() throws IOException {
+    /** Releases the native recorder and deletes the incomplete output file after a failed setup or start. */
+    private void releaseAfterFailure() {
+        if (mediaRecorder != null) {
+            try {
+                mediaRecorder.release();
+            } catch (RuntimeException ignore) {
+                // Releasing is best effort; the recorder is discarded either way.
+            }
+            mediaRecorder = null;
+        }
+        if (outputFile != null) {
+            outputFile.delete();
+        }
+        currentRecordingStatus = CurrentRecordingStatus.NONE;
+    }
+
+    /** Picks a directory and allocates the output file for this session, ending in {@code suffix}. */
+    private void setRecorderOutputFile(String suffix) throws IOException {
         File outputDir = directoryProvider.getCacheDir(context);
 
         String directory = options.directory();
@@ -196,7 +223,7 @@ public class CustomMediaRecorder implements AudioManager.OnAudioFocusChangeListe
             }
         }
 
-        outputFile = File.createTempFile(String.format("recording-%d", System.currentTimeMillis()), ".aac", outputDir);
+        outputFile = File.createTempFile(String.format("recording-%d", System.currentTimeMillis()), suffix, outputDir);
 
         if (directory == null) {
             outputFile.deleteOnExit();
@@ -220,7 +247,14 @@ public class CustomMediaRecorder implements AudioManager.OnAudioFocusChangeListe
     /** Starts recording and requests audio focus. */
     public void startRecording() {
         requestAudioFocus();
-        mediaRecorder.start();
+        try {
+            mediaRecorder.start();
+        } catch (RuntimeException exp) {
+            // Undo everything this session holds, so a retry, for example with the default format, starts clean.
+            abandonAudioFocus();
+            releaseAfterFailure();
+            throw exp;
+        }
         currentRecordingStatus = CurrentRecordingStatus.RECORDING;
     }
 

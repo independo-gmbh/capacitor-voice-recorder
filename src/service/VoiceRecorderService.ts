@@ -3,9 +3,11 @@ import { normalizeRecordingData } from '../core/recording-contract';
 import type {
     CurrentAmplitude,
     CurrentRecordingStatus,
+    FormatCapabilityOptions,
     GenericResponse,
     RecordingData,
     RecordingOptions,
+    SupportedFormatsResult,
     VoiceRecorderErrorCode,
 } from '../definitions';
 
@@ -29,6 +31,8 @@ export interface VoiceRecorderPlatform {
     getCurrentStatus(): Promise<CurrentRecordingStatus>;
     /** Returns the current input amplitude. */
     getCurrentAmplitude(): Promise<CurrentAmplitude>;
+    /** Lists the formats the platform can be asked to produce. */
+    getSupportedFormats(options?: FormatCapabilityOptions): Promise<SupportedFormatsResult>;
 }
 
 /**
@@ -86,6 +90,11 @@ export class VoiceRecorderService {
     /** Returns the current input amplitude. */
     public getCurrentAmplitude(): Promise<CurrentAmplitude> {
         return this.execute('FAILED_TO_RECORD', () => this.platform.getCurrentAmplitude());
+    }
+
+    /** Lists the formats the platform can be asked to produce. */
+    public getSupportedFormats(options?: FormatCapabilityOptions): Promise<SupportedFormatsResult> {
+        return this.execute('DEVICE_CANNOT_VOICE_RECORD', () => this.platform.getSupportedFormats(options));
     }
 
     /**

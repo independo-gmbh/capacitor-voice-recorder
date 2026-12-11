@@ -5,11 +5,15 @@ import app.independo.capacitorvoicerecorder.adapters.PermissionChecker;
 import app.independo.capacitorvoicerecorder.adapters.RecordDataMapper;
 import app.independo.capacitorvoicerecorder.adapters.RecorderPlatform;
 import app.independo.capacitorvoicerecorder.core.RecordData;
+import app.independo.capacitorvoicerecorder.core.ErrorCodes;
 import app.independo.capacitorvoicerecorder.core.RecordOptions;
+import app.independo.capacitorvoicerecorder.core.RecordingFormat;
 import app.independo.capacitorvoicerecorder.core.ResponseGenerator;
 import app.independo.capacitorvoicerecorder.platform.DefaultRecorderPlatform;
 import app.independo.capacitorvoicerecorder.service.VoiceRecorderService;
 import app.independo.capacitorvoicerecorder.service.VoiceRecorderServiceException;
+import com.getcapacitor.JSArray;
+import com.getcapacitor.JSObject;
 import com.getcapacitor.PermissionState;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -69,10 +73,17 @@ public class VoiceRecorder extends Plugin {
     /** Starts a recording session. */
     @PluginMethod
     public void startRecording(PluginCall call) {
+        RecordingFormat format;
+        try {
+            format = parseFormat(call);
+        } catch (IllegalArgumentException exp) {
+            call.reject(ErrorCodes.FORMAT_NOT_SUPPORTED, ErrorCodes.FORMAT_NOT_SUPPORTED, exp);
+            return;
+        }
         try {
             String directory = call.getString("directory");
             String subDirectory = call.getString("subDirectory");
-            RecordOptions options = new RecordOptions(directory, subDirectory);
+            RecordOptions options = new RecordOptions(directory, subDirectory, format);
             service.startRecording(
                 options,
                 () -> notifyListeners("voiceRecordingInterrupted", null),
@@ -125,6 +136,30 @@ public class VoiceRecorder extends Plugin {
     @PluginMethod
     public void getCurrentAmplitude(PluginCall call) {
         call.resolve(ResponseGenerator.dataResponse(service.getCurrentAmplitude()));
+    }
+
+    /** Lists the formats that {@code startRecording} can be asked to produce. */
+    @PluginMethod
+    public void getSupportedFormats(PluginCall call) {
+        JSArray formats = new JSArray();
+        for (RecordingFormat format : service.getSupportedFormats()) {
+            formats.put(format.value());
+        }
+        JSObject result = new JSObject();
+        result.put("formats", formats);
+        call.resolve(result);
+    }
+
+    /**
+     * Reads the {@code format} option. {@code getString} returns null for a value that is not a string, so such a
+     * value is rejected here instead of silently recording the default format.
+     */
+    private static RecordingFormat parseFormat(PluginCall call) {
+        JSObject data = call.getData();
+        if (data != null && data.has("format") && !data.isNull("format") && !(data.opt("format") instanceof String)) {
+            throw new IllegalArgumentException("The format option must be a string.");
+        }
+        return RecordingFormat.parse(call.getString("format"));
     }
 
     /** Checks whether the app has the RECORD_AUDIO permission. */

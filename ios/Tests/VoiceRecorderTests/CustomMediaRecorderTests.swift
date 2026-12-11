@@ -3,97 +3,6 @@ import XCTest
 @testable import VoiceRecorder
 
 final class CustomMediaRecorderTests: XCTestCase {
-    private enum TestError: Error {
-        case sessionFailure
-        case recorderFailure
-    }
-
-    private final class FakeAudioSession: AudioSessionProtocol {
-        var category: AVAudioSession.Category
-        var setCategoryCalls: [AVAudioSession.Category] = []
-        var setActiveCalls: [Bool] = []
-        var setActiveOptionsCalls: [AVAudioSession.SetActiveOptions] = []
-        var setCategoryShouldThrow = false
-        var setActiveShouldThrow = false
-
-        init(category: AVAudioSession.Category = .ambient) {
-            self.category = category
-        }
-
-        func setCategory(_ category: AVAudioSession.Category) throws {
-            setCategoryCalls.append(category)
-            if setCategoryShouldThrow {
-                throw TestError.sessionFailure
-            }
-            self.category = category
-        }
-
-        func setActive(_ active: Bool, options: AVAudioSession.SetActiveOptions) throws {
-            setActiveCalls.append(active)
-            setActiveOptionsCalls.append(options)
-            if setActiveShouldThrow {
-                throw TestError.sessionFailure
-            }
-        }
-    }
-
-    private final class FakeAudioRecorder: AudioRecorderProtocol {
-        var isMeteringEnabled = false
-        var recordCallCount = 0
-        var stopCallCount = 0
-        var pauseCallCount = 0
-        var updateMetersCallCount = 0
-        var averagePower: Float = -6
-
-        func record() -> Bool {
-            recordCallCount += 1
-            return true
-        }
-
-        func stop() {
-            stopCallCount += 1
-        }
-
-        func pause() {
-            pauseCallCount += 1
-        }
-
-        func updateMeters() {
-            updateMetersCallCount += 1
-        }
-
-        func averagePower(forChannel channelNumber: Int) -> Float {
-            return averagePower
-        }
-    }
-
-    private final class AudioRecorderFactorySpy {
-        var createdRecorders: [FakeAudioRecorder] = []
-        var receivedURLs: [URL] = []
-        var shouldThrow = false
-
-        func makeRecorder(url: URL, settings: [String: Any]) throws -> AudioRecorderProtocol {
-            if shouldThrow {
-                throw TestError.recorderFailure
-            }
-            receivedURLs.append(url)
-            let recorder = FakeAudioRecorder()
-            createdRecorders.append(recorder)
-            return recorder
-        }
-    }
-
-    private func postInterruption(
-        type: AVAudioSession.InterruptionType,
-        session: FakeAudioSession
-    ) {
-        NotificationCenter.default.post(
-            name: AVAudioSession.interruptionNotification,
-            object: session,
-            userInfo: [AVAudioSessionInterruptionTypeKey: type.rawValue]
-        )
-    }
-
     func testGetDirectoryMapsStrings() {
         let recorder = CustomMediaRecorder()
 
@@ -103,7 +12,7 @@ final class CustomMediaRecorderTests: XCTestCase {
         XCTAssertNil(recorder.getDirectory(directory: nil))
     }
 
-    func testStartRecordingUsesDirectoryAndStartsRecorder() {
+    func testStartRecordingUsesDirectoryAndStartsRecorder() throws {
         let session = FakeAudioSession(category: .soloAmbient)
         let factory = AudioRecorderFactorySpy()
         let recorder = CustomMediaRecorder(
@@ -120,7 +29,7 @@ final class CustomMediaRecorderTests: XCTestCase {
         XCTAssertEqual(session.setCategoryCalls.first, .playAndRecord)
         XCTAssertEqual(session.setActiveCalls.first, true)
 
-        let outputFile = recorder.getOutputFile()
+        let outputFile = try XCTUnwrap(recorder.getOutputFile())
         let expectedDirectory = FileManager.default
             .urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("voice-tests", isDirectory: true)
@@ -258,7 +167,7 @@ final class CustomMediaRecorderTests: XCTestCase {
         }
 
         XCTAssertTrue(recorder.startRecording(recordOptions: RecordOptions(directory: nil, subDirectory: nil)))
-        postInterruption(type: .began, session: session)
+        session.postInterruption(.began)
 
         wait(for: [expectation], timeout: 1.0)
         XCTAssertEqual(factory.createdRecorders.first?.stopCallCount, 1)
@@ -283,10 +192,10 @@ final class CustomMediaRecorderTests: XCTestCase {
         }
 
         XCTAssertTrue(recorder.startRecording(recordOptions: RecordOptions(directory: nil, subDirectory: nil)))
-        postInterruption(type: .began, session: session)
+        session.postInterruption(.began)
         wait(for: [beganExpectation], timeout: 1.0)
 
-        postInterruption(type: .ended, session: session)
+        session.postInterruption(.ended)
         wait(for: [endedExpectation], timeout: 1.0)
 
         XCTAssertEqual(recorder.getCurrentStatus(), .INTERRUPTED)
@@ -306,7 +215,7 @@ final class CustomMediaRecorderTests: XCTestCase {
         }
 
         XCTAssertTrue(recorder.startRecording(recordOptions: RecordOptions(directory: nil, subDirectory: nil)))
-        postInterruption(type: .began, session: session)
+        session.postInterruption(.began)
         wait(for: [interruptionExpectation], timeout: 1.0)
 
         XCTAssertTrue(recorder.resumeRecording())
@@ -339,7 +248,7 @@ final class CustomMediaRecorderTests: XCTestCase {
         }
 
         XCTAssertTrue(recorder.startRecording(recordOptions: RecordOptions(directory: nil, subDirectory: nil)))
-        postInterruption(type: .began, session: session)
+        session.postInterruption(.began)
         wait(for: [interruptionExpectation], timeout: 1.0)
         XCTAssertTrue(recorder.resumeRecording())
 
@@ -354,7 +263,7 @@ final class CustomMediaRecorderTests: XCTestCase {
 
         XCTAssertTrue(stopSucceeded)
         XCTAssertEqual(segmentURLs.count, 2)
-        let output = recorder.getOutputFile()
+        let output = try XCTUnwrap(recorder.getOutputFile())
         XCTAssertEqual(output, segmentURLs[0])
         XCTAssertEqual(output.pathExtension, "m4a")
         XCTAssertEqual(try AudioFixtures.durationSeconds(of: output), 1.5, accuracy: 0.1)

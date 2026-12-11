@@ -4,11 +4,17 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import app.independo.capacitorvoicerecorder.core.ErrorCodes;
 import app.independo.capacitorvoicerecorder.core.RecordData;
 import app.independo.capacitorvoicerecorder.core.RecordOptions;
+import app.independo.capacitorvoicerecorder.core.RecordingFormat;
+import app.independo.capacitorvoicerecorder.core.RecordingMetadata;
+import java.util.List;
+import org.json.JSONArray;
 import app.independo.capacitorvoicerecorder.service.VoiceRecorderService;
 import app.independo.capacitorvoicerecorder.service.VoiceRecorderServiceException;
 import com.getcapacitor.JSObject;
@@ -43,7 +49,7 @@ public class VoiceRecorderTest {
     @Test
     public void stopRecordingResolvesUriWithoutBase64() throws Exception {
         VoiceRecorder plugin = new VoiceRecorder();
-        setService(plugin, new FixedRecordDataService(new RecordData(null, 1000, "audio/aac", "aac", "file:///x.aac")));
+        setService(plugin, new FixedRecordDataService(new RecordData(null, 1000, "audio/aac", "aac", "file:///x.aac", new RecordingMetadata(null, null, null, null, 4L))));
         PluginCall call = mock(PluginCall.class);
 
         plugin.stopRecording(call);
@@ -59,7 +65,7 @@ public class VoiceRecorderTest {
     @Test
     public void stopRecordingResolvesBase64WithoutUri() throws Exception {
         VoiceRecorder plugin = new VoiceRecorder();
-        setService(plugin, new FixedRecordDataService(new RecordData("BASE64", 1000, "audio/aac", "aac", null)));
+        setService(plugin, new FixedRecordDataService(new RecordData("BASE64", 1000, "audio/aac", "aac", null, new RecordingMetadata(null, null, null, null, 4L))));
         PluginCall call = mock(PluginCall.class);
 
         plugin.stopRecording(call);
@@ -68,6 +74,66 @@ public class VoiceRecorderTest {
             argThat((JSObject response) -> {
                 JSObject value = response.getJSObject("value");
                 return value != null && "BASE64".equals(value.optString("recordDataBase64")) && !value.has("uri");
+            })
+        );
+    }
+
+    @Test
+    public void startRecordingRejectsAnUnknownFormatWithoutCallingTheService() throws Exception {
+        VoiceRecorder plugin = new VoiceRecorder();
+        RecordingOptionsService service = new RecordingOptionsService();
+        setService(plugin, service);
+        PluginCall call = mock(PluginCall.class);
+        when(call.getString("format")).thenReturn("mp3");
+
+        plugin.startRecording(call);
+
+        verify(call).reject(eq("FORMAT_NOT_SUPPORTED"), eq("FORMAT_NOT_SUPPORTED"), any(Exception.class));
+        verify(call, never()).resolve(any());
+        org.junit.Assert.assertNull(service.options);
+    }
+
+    @Test
+    public void startRecordingRejectsAFormatThatIsNotAString() throws Exception {
+        VoiceRecorder plugin = new VoiceRecorder();
+        RecordingOptionsService service = new RecordingOptionsService();
+        setService(plugin, service);
+        PluginCall call = mock(PluginCall.class);
+        JSObject data = new JSObject();
+        data.put("format", 1);
+        when(call.getData()).thenReturn(data);
+
+        plugin.startRecording(call);
+
+        verify(call).reject(eq("FORMAT_NOT_SUPPORTED"), eq("FORMAT_NOT_SUPPORTED"), any(Exception.class));
+        org.junit.Assert.assertNull(service.options);
+    }
+
+    @Test
+    public void startRecordingPassesTheParsedFormat() throws Exception {
+        VoiceRecorder plugin = new VoiceRecorder();
+        RecordingOptionsService service = new RecordingOptionsService();
+        setService(plugin, service);
+        PluginCall call = mock(PluginCall.class);
+        when(call.getString("format")).thenReturn("m4a");
+
+        plugin.startRecording(call);
+
+        org.junit.Assert.assertEquals(RecordingFormat.M4A, service.options.format());
+    }
+
+    @Test
+    public void getSupportedFormatsResolvesTheFormatValues() throws Exception {
+        VoiceRecorder plugin = new VoiceRecorder();
+        setService(plugin, new FixedFormatsService(List.of(RecordingFormat.M4A)));
+        PluginCall call = mock(PluginCall.class);
+
+        plugin.getSupportedFormats(call);
+
+        verify(call).resolve(
+            argThat((JSObject response) -> {
+                JSONArray formats = response.optJSONArray("formats");
+                return formats != null && formats.length() == 1 && "m4a".equals(formats.optString(0));
             })
         );
     }
@@ -118,6 +184,33 @@ public class VoiceRecorderTest {
         @Override
         public RecordData stopRecording() {
             return recordData;
+        }
+    }
+
+    private static final class RecordingOptionsService extends VoiceRecorderService {
+        RecordOptions options;
+
+        RecordingOptionsService() {
+            super(null, null);
+        }
+
+        @Override
+        public void startRecording(RecordOptions options, Runnable onInterruptionBegan, Runnable onInterruptionEnded) {
+            this.options = options;
+        }
+    }
+
+    private static final class FixedFormatsService extends VoiceRecorderService {
+        private final List<RecordingFormat> formats;
+
+        FixedFormatsService(List<RecordingFormat> formats) {
+            super(null, null);
+            this.formats = formats;
+        }
+
+        @Override
+        public List<RecordingFormat> getSupportedFormats() {
+            return formats;
         }
     }
 }

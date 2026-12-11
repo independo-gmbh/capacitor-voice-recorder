@@ -16,5 +16,7 @@ describe('voice recorder contract vectors', () => {
     it('defines the record data fields', () => {
         expect(contract.recordData.fields).toEqual(['recordDataBase64', 'msDuration', 'mimeType', 'fileExtension', 'uri']);
         expect(contract.recordData.absenceConventions).toBe('omit-when-absent');
+        expect(contract.recordData.metadataFields).toEqual(['codecs', 'sampleRate', 'channels', 'averageBitrate', 'sizeBytes']);
+        expect(contract.recordData.metadataAbsence).toBe('null-when-unknown');
     });
 });

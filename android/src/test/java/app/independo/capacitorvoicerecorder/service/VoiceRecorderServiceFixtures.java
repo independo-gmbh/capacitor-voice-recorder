@@ -3,8 +3,10 @@ package app.independo.capacitorvoicerecorder.service;
 import app.independo.capacitorvoicerecorder.adapters.PermissionChecker;
 import app.independo.capacitorvoicerecorder.adapters.RecorderAdapter;
 import app.independo.capacitorvoicerecorder.adapters.RecorderPlatform;
+import app.independo.capacitorvoicerecorder.core.AudioTrackInfo;
 import app.independo.capacitorvoicerecorder.core.CurrentRecordingStatus;
 import app.independo.capacitorvoicerecorder.core.RecordOptions;
+import app.independo.capacitorvoicerecorder.core.RecordingFormat;
 import java.io.File;
 
 final class VoiceRecorderServiceFixtures {
@@ -21,6 +23,9 @@ final class VoiceRecorderServiceFixtures {
 
     static class FakePlatform implements RecorderPlatform {
         boolean canDeviceVoiceRecord = true;
+        boolean formatSupported = true;
+        AudioTrackInfo trackInfo = new AudioTrackInfo("audio/mp4a-latm", 44100, 1, 2);
+        boolean inspectThrows = false;
         boolean microphoneOccupied = false;
         boolean createThrows = false;
         boolean readFileCalled = false;
@@ -34,6 +39,11 @@ final class VoiceRecorderServiceFixtures {
         @Override
         public boolean canDeviceVoiceRecord() {
             return canDeviceVoiceRecord;
+        }
+
+        @Override
+        public boolean isFormatSupported(RecordingFormat format) {
+            return formatSupported;
         }
 
         @Override
@@ -57,6 +67,14 @@ final class VoiceRecorderServiceFixtures {
                 throw new RuntimeException("readFileAsBase64 failed");
             }
             return base64Payload;
+        }
+
+        @Override
+        public AudioTrackInfo inspectTrack(File recordedFile) {
+            if (inspectThrows) {
+                throw new RuntimeException("inspectTrack failed");
+            }
+            return trackInfo;
         }
 
         @Override

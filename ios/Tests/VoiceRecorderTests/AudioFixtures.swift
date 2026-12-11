@@ -8,10 +8,15 @@ enum AudioFixtures {
     static let mergeTimeout: TimeInterval = 120
 
     static func makeTemporaryDirectory() throws -> URL {
-        let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("VoiceRecorderTests-\(UUID().uuidString)", isDirectory: true)
+        let directory = uniqueTemporaryDirectoryURL()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         return directory
+    }
+
+    /// Returns a new, unique directory URL under the temporary directory, without creating it.
+    static func uniqueTemporaryDirectoryURL() -> URL {
+        return FileManager.default.temporaryDirectory
+            .appendingPathComponent("VoiceRecorderTests-\(UUID().uuidString)", isDirectory: true)
     }
 
     /// Writes a mono 44.1 kHz AAC sine tone of the given length to an `.m4a` file in `directory`.

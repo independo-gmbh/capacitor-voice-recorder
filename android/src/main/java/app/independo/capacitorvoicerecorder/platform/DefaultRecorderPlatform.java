@@ -2,12 +2,16 @@ package app.independo.capacitorvoicerecorder.platform;
 
 import android.content.Context;
 import android.media.AudioManager;
+import android.media.MediaCodecList;
+import android.media.MediaFormat;
 import android.media.MediaPlayer;
 import android.net.Uri;
 import android.util.Base64;
 import app.independo.capacitorvoicerecorder.adapters.RecorderAdapter;
 import app.independo.capacitorvoicerecorder.adapters.RecorderPlatform;
+import app.independo.capacitorvoicerecorder.core.AudioTrackInfo;
 import app.independo.capacitorvoicerecorder.core.RecordOptions;
+import app.independo.capacitorvoicerecorder.core.RecordingFormat;
 import java.io.BufferedInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -96,6 +100,20 @@ public class DefaultRecorderPlatform implements RecorderPlatform {
         return CustomMediaRecorder.canPhoneCreateMediaRecorder(context);
     }
 
+    /** Returns whether the device has an AAC encoder for mono 44.1 kHz audio, which m4a needs. */
+    @Override
+    public boolean isFormatSupported(RecordingFormat format) {
+        if (format == null) {
+            return true;
+        }
+        try {
+            MediaFormat aac = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, 44100, 1);
+            return new MediaCodecList(MediaCodecList.REGULAR_CODECS).findEncoderForFormat(aac) != null;
+        } catch (RuntimeException exp) {
+            return false;
+        }
+    }
+
     /** Returns true when the system audio mode indicates another recorder. */
     @Override
     public boolean isMicrophoneOccupied() {
@@ -124,6 +142,12 @@ public class DefaultRecorderPlatform implements RecorderPlatform {
         } catch (IOException exp) {
             return null;
         }
+    }
+
+    /** Reads the audio track properties with {@code MediaExtractor}. */
+    @Override
+    public AudioTrackInfo inspectTrack(File recordedFile) throws Exception {
+        return MediaExtractorTrackInspector.inspect(recordedFile);
     }
 
     /** Returns the file duration in milliseconds, or -1 on failure. */

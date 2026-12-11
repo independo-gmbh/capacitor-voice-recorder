@@ -79,6 +79,7 @@ enum AudioSegmentMerger {
         exportSession.outputURL = tempPath
         exportSession.outputFileType = .m4a
 
+        // swiftlint:disable:next todo
         // TODO(capacitor-ios-18): replace with `try await exportSession.export(to:as:)` once the Capacitor iOS minimum is 18.
         exportSession.exportAsynchronously {
             guard exportSession.status == .completed,

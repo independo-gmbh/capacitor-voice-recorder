@@ -27,6 +27,7 @@ describe('check-r8-mapping', () => {
                 'canDeviceVoiceRecord',
                 'getCurrentAmplitude',
                 'getCurrentStatus',
+                'getSupportedFormats',
                 'hasAudioRecordingPermission',
                 'pauseRecording',
                 'recordAudioPermissionCallback',

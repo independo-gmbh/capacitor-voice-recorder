@@ -13,6 +13,13 @@ const elements = {
     fileExtension: document.querySelector('#recording-file-extension'),
     base64Length: document.querySelector('#recording-base64-length'),
     uri: document.querySelector('#recording-uri'),
+    codecs: document.querySelector('#recording-codecs'),
+    sampleRate: document.querySelector('#recording-sample-rate'),
+    channels: document.querySelector('#recording-channels'),
+    averageBitrate: document.querySelector('#recording-average-bitrate'),
+    sizeBytes: document.querySelector('#recording-size'),
+    supportedFormats: document.querySelector('#supported-formats'),
+    requestM4a: document.querySelector('#request-m4a'),
     errorOutput: document.querySelector('#error-output'),
     playback: document.querySelector('#playback-audio'),
     checkCapability: document.querySelector('#check-capability'),
@@ -66,6 +73,16 @@ function clearError() {
     setText(elements.errorOutput, 'None');
 }
 
+/** Shows the recording metadata; `null` values mean the platform could not determine them. */
+function setMetadata(recording) {
+    const show = (value, unit = '') => (value == null ? (recording ? 'unknown' : '—') : `${value}${unit}`);
+    setText(elements.codecs, show(recording?.codecs));
+    setText(elements.sampleRate, show(recording?.sampleRate, ' Hz'));
+    setText(elements.channels, show(recording?.channels));
+    setText(elements.averageBitrate, show(recording?.averageBitrate, ' bit/s'));
+    setText(elements.sizeBytes, show(recording?.sizeBytes, ' bytes'));
+}
+
 function updateRecordingDetails() {
     const recording = state.lastRecording;
     if (!recording) {
@@ -74,6 +91,7 @@ function updateRecordingDetails() {
         setText(elements.fileExtension, '—');
         setText(elements.base64Length, '—');
         setText(elements.uri, '—');
+        setMetadata(null);
         if (elements.playback) {
             elements.playback.removeAttribute('src');
             elements.playback.load();
@@ -91,6 +109,7 @@ function updateRecordingDetails() {
     setText(elements.fileExtension, fileExtension || '—');
     setText(elements.base64Length, base64 ? `${base64.length} chars` : '0');
     setText(elements.uri, uri || '—');
+    setMetadata(recording);
 
     if (elements.playback) {
         if (uri) {
@@ -108,6 +127,8 @@ async function refreshCapability() {
     try {
         const result = await VoiceRecorder.canDeviceVoiceRecord();
         setText(elements.capabilityStatus, result.value ? 'Can' : 'Cannot');
+        const { formats } = await VoiceRecorder.getSupportedFormats();
+        setText(elements.supportedFormats, formats.length > 0 ? formats.join(', ') : 'None');
     } catch (error) {
         setText(elements.capabilityStatus, 'Unknown');
         setError(error);
@@ -147,7 +168,8 @@ async function handleRequestPermission() {
 async function handleStart() {
     clearError();
     try {
-        const result = await VoiceRecorder.startRecording();
+        const options = elements.requestM4a?.checked ? { format: 'm4a' } : {};
+        const result = await VoiceRecorder.startRecording(options);
         if (!result.value) {
             setError('Start returned false.');
         }

@@ -23,23 +23,26 @@ public class VoiceRecorder: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "resumeRecording", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getCurrentStatus", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getCurrentAmplitude", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "getSupportedFormats", returnType: CAPPluginReturnPromise)
     ]
 
     /// Service layer that performs recording operations.
     private var service: VoiceRecorderService?
     /// Permission requester used by the bridge.
     private var permissionRequester: PermissionRequester = { completion in
+        // swiftlint:disable:next todo
         // TODO(capacitor-ios-17): replace with AVAudioApplication.requestRecordPermission(completionHandler:) once the Capacitor iOS minimum is 17.
         AVAudioSession.sharedInstance().requestRecordPermission(completion)
     }
     /// Permission status provider used by the bridge.
     private var permissionStatusProvider: PermissionStatusProvider = {
+        // swiftlint:disable:next todo
         // TODO(capacitor-ios-17): replace with AVAudioApplication.shared.recordPermission once the Capacitor iOS minimum is 17.
         AVAudioSession.sharedInstance().recordPermission
     }
 
     /// Initializes dependencies after the plugin loads.
-    public override func load() {
+    override public func load() {
         super.load()
         service = VoiceRecorderService(
             platform: DefaultRecorderPlatform(),
@@ -93,9 +96,18 @@ public class VoiceRecorder: CAPPlugin, CAPBridgedPlugin {
             return
         }
 
+        var format: RecordingFormat?
+        // getString returns nil for a value that is not a string, so read the raw value to reject it as well.
+        if let rawFormat = call.options["format"], !(rawFormat is NSNull) {
+            guard let value = rawFormat as? String, let parsed = RecordingFormat(rawValue: value) else {
+                call.reject(ErrorCodes.formatNotSupported, ErrorCodes.formatNotSupported)
+                return
+            }
+            format = parsed
+        }
         let directory: String? = call.getString("directory")
         let subDirectory: String? = call.getString("subDirectory")
-        let recordOptions = RecordOptions(directory: directory, subDirectory: subDirectory)
+        let recordOptions = RecordOptions(directory: directory, subDirectory: subDirectory, format: format)
         do {
             try service.startRecording(
                 options: recordOptions,
@@ -112,6 +124,12 @@ public class VoiceRecorder: CAPPlugin, CAPBridgedPlugin {
         } catch {
             call.reject(ErrorCodes.failedToRecord, ErrorCodes.failedToRecord, error)
         }
+    }
+
+    /// Lists the formats that `startRecording` can be asked to produce.
+    @objc func getSupportedFormats(_ call: CAPPluginCall) {
+        let formats = service?.getSupportedFormats() ?? []
+        call.resolve(["formats": formats.map { $0.rawValue }])
     }
 
     /// Stops recording and returns the audio payload.

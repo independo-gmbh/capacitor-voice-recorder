@@ -5,12 +5,16 @@ import type {
     Base64String,
     CurrentAmplitude,
     CurrentRecordingStatus,
+    FormatCapabilityOptions,
     GenericResponse,
     RecordingData,
+    RecordingFormat,
     RecordingOptions,
+    SupportedFormatsResult,
 } from '../../definitions';
+import {calculateAverageBitrate, parseCodecsParameter, resolveCodecs} from '../../core/recording-metadata';
 
-import getBlobDuration from './get-blob-duration';
+import getBlobAudioInfo from './get-blob-duration';
 import {
     alreadyRecordingError,
     couldNotQueryPermissionStatusError,
@@ -19,6 +23,7 @@ import {
     failedToFetchRecordingError,
     failedToRecordError,
     failureResponse,
+    formatNotSupportedError,
     missingPermissionError,
     recordingHasNotStartedError,
     successResponse,
@@ -73,20 +78,74 @@ const POSSIBLE_MIME_TYPES: Record<string, string> = {
     'audio/ogg;codecs=vorbis': '.ogg',           // Ogg Vorbis (weakest mainstream support)
 };
 
+/** How an explicitly requested format is recorded and reported. */
+interface FormatOutput {
+    /** The MIME types tried for the format, in order. */
+    candidates: readonly string[];
+    /** The bare MIME type reported in the result. */
+    mimeType: string;
+    /** The codecs the format requires. */
+    codecs: string;
+    /** The file extension, without a leading dot. */
+    fileExtension: string;
+    /** Capture preferences passed to `getUserMedia`. Browsers treat them as hints. */
+    audioConstraints: MediaTrackConstraints;
+    /** Encoder bitrate preference passed to `MediaRecorder`. Browsers treat it as a hint. */
+    audioBitsPerSecond: number;
+}
+
+/**
+ * What each explicitly requested format records with and reports.
+ *
+ * `candidates` are the only MIME types tried for the format, in order. They name the codec explicitly: a bare
+ * `audio/mp4` lets the browser choose the codec (Chrome may choose Opus), so it is never a candidate.
+ */
+const FORMAT_OUTPUTS: Record<RecordingFormat, FormatOutput> = {
+    m4a: {
+        candidates: ['audio/mp4;codecs="mp4a.40.2"', 'audio/mp4;codecs=mp4a.40.2'],
+        mimeType: 'audio/mp4',
+        codecs: 'mp4a.40.2',
+        fileExtension: 'm4a',
+        audioConstraints: {channelCount: {ideal: 1}, sampleRate: {ideal: 44100}},
+        audioBitsPerSecond: 64000,
+    },
+};
+
+/** What a recording session records with and reports in its result. */
+interface RecordingOutput {
+    /** The MIME type the recorder is created with. */
+    probeKey: string;
+    /** The MIME type reported in the result and used for the Blob. */
+    mimeType: string;
+    /** The file extension, without a leading dot. */
+    fileExtension: string;
+}
+
 /** How long `stopRecording()` waits for the browser to deliver the stopped recording before it gives up. */
 const STOP_EVENT_TIMEOUT_MS = 5000;
+
+/** How long `startRecording({ format })` waits for the browser's `start` event, which confirms the format. */
+const START_EVENT_TIMEOUT_MS = 3000;
 
 /** One recording, from the recorder's creation until the browser has delivered its data after `stop()`. */
 interface RecordingSession {
     readonly recorder: MediaRecorder;
     /** Settles with the payload once it has been saved, or with the error that ended the recording. */
     readonly result: Promise<RecordingData>;
+    /**
+     * Resolves on the browser's `start` event when the type it reports does not contradict a requested format.
+     * Rejects with `FORMAT_NOT_SUPPORTED` after discarding the session when it does, or with `FAILED_TO_RECORD` when
+     * the recorder fails first.
+     */
+    readonly started: Promise<void>;
     /** True once `stop()` has been called; the session then waits for the browser's `stop` event. */
     readonly stopping: boolean;
     /** Stops the recorder and the microphone, and arms the stop-event watchdog. Throws if the recorder throws. */
     stop(): void;
     /** Ends the session with `error`: releases it, stops the microphone and rejects `result`. */
     fail(error: Error): void;
+    /** Ends a session that never became the current one: stops the recorder, releases it and turns the mic off. */
+    discard(): void;
 }
 
 /** Browser implementation backed by MediaRecorder and Capacitor Filesystem. */
@@ -114,20 +173,19 @@ export class VoiceRecorderImpl {
      *
      * On web this checks:
      * - `navigator.mediaDevices.getUserMedia`
-     * - at least one supported recording MIME type using {@link getSupportedMimeType}
+     * - at least one supported recording MIME type using {@link getSupportedMimeType}, from the default list or
+     *   from the candidates of a requested `format`
      *
      * The optional `requirePlaybackSupport` flag is forwarded to MIME selection and defaults
      * to `true` when omitted.
      */
     public static async canDeviceVoiceRecord(
-        options?: Pick<RecordingOptions, 'requirePlaybackSupport'>,
+        options?: Pick<RecordingOptions, 'requirePlaybackSupport' | 'format'>,
     ): Promise<GenericResponse> {
-        if (
-            navigator?.mediaDevices?.getUserMedia == null ||
-            VoiceRecorderImpl.getSupportedMimeType({
-                requirePlaybackSupport: options?.requirePlaybackSupport,
-            }) == null
-        ) {
+        const canRecordSomething =
+            VoiceRecorderImpl.selectOutput({requirePlaybackSupport: options?.requirePlaybackSupport}) != null ||
+            (VoiceRecorderImpl.isKnownFormat(options?.format) && VoiceRecorderImpl.selectOutput(options) != null);
+        if (navigator?.mediaDevices?.getUserMedia == null || !canRecordSomething) {
             return failureResponse();
         } else {
             return successResponse();
@@ -151,6 +209,9 @@ export class VoiceRecorderImpl {
         const reservation = {};
         this.reservation = reservation;
         try {
+            if (options?.format != null && !VoiceRecorderImpl.isKnownFormat(options.format)) {
+                throw formatNotSupportedError();
+            }
             if (options?.directory && VoiceRecorderImpl.getFilesystem() == null) {
                 // Without the Filesystem plugin the recording could not be written at stop; fail before recording.
                 throw failedToRecordError();
@@ -159,18 +220,30 @@ export class VoiceRecorderImpl {
             if (!deviceCanRecord.value) {
                 throw deviceCannotVoiceRecordError();
             }
+            if (options?.format != null && VoiceRecorderImpl.selectOutput(options) == null) {
+                throw formatNotSupportedError();
+            }
             const havingPermission = await VoiceRecorderImpl.hasAudioRecordingPermission().catch(() => successResponse());
             if (!havingPermission.value) {
                 throw missingPermissionError();
             }
 
+            const format = options?.format ?? undefined;
             let stream: MediaStream;
             try {
-                stream = await navigator.mediaDevices.getUserMedia({audio: true});
+                // Only a requested format asks for its capture preferences; the default keeps the browser's own.
+                stream = await navigator.mediaDevices.getUserMedia({
+                    audio: format != null ? FORMAT_OUTPUTS[format].audioConstraints : true,
+                });
             } catch (ignore) {
                 throw failedToRecordError();
             }
-            this.session = this.createSession(stream, reservation, options);
+            const session = this.createSession(stream, reservation, options);
+            if (format != null) {
+                // Browsers report the type they actually record only once recording has started.
+                await VoiceRecorderImpl.confirmStart(session);
+            }
+            this.session = session;
             this.startAmplitudeMeter(stream);
             return successResponse();
         } catch (error) {
@@ -204,6 +277,25 @@ export class VoiceRecorderImpl {
         return session.result;
     }
 
+    /**
+     * Waits for the `start` event of a session created for an explicit format. Discards the session and throws when
+     * the browser reports another format, the recorder fails, or the event does not arrive in time.
+     */
+    private static async confirmStart(session: RecordingSession): Promise<void> {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const timeout = new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(failedToRecordError()), START_EVENT_TIMEOUT_MS);
+        });
+        try {
+            await Promise.race([session.started, timeout]);
+        } catch (error) {
+            session.discard();
+            throw error;
+        } finally {
+            clearTimeout(timer);
+        }
+    }
+
     /** Returns whether the browser has microphone permission. */
     public static async hasAudioRecordingPermission(): Promise<GenericResponse> {
         // Safari does not support navigator.permissions.query, and some WebViews have no navigator.permissions
@@ -211,7 +303,11 @@ export class VoiceRecorderImpl {
             if (navigator.mediaDevices !== undefined) {
                 return navigator.mediaDevices
                     .getUserMedia({audio: true})
-                    .then(() => successResponse())
+                    .then((stream) => {
+                        // The stream only proves access: turn the microphone off again.
+                        VoiceRecorderImpl.stopTracks(stream);
+                        return successResponse();
+                    })
                     .catch(() => {
                         throw couldNotQueryPermissionStatusError();
                     });
@@ -235,7 +331,11 @@ export class VoiceRecorderImpl {
 
         return navigator.mediaDevices
             .getUserMedia({audio: true})
-            .then(() => successResponse())
+            .then((stream) => {
+                // The stream only asks for access: turn the microphone off again.
+                VoiceRecorderImpl.stopTracks(stream);
+                return successResponse();
+            })
             .catch(() => failureResponse());
     }
 
@@ -326,12 +426,12 @@ export class VoiceRecorderImpl {
      * - If `document` / `audio.canPlayType` is unavailable (e.g. SSR-like environments),
      *   this falls back to record-only probing.
      */
-    public static getSupportedMimeType<T extends keyof typeof POSSIBLE_MIME_TYPES>(
-        options?: { requirePlaybackSupport?: boolean },
-    ): T | null {
-        if (MediaRecorder?.isTypeSupported == null) return null;
+    public static getSupportedMimeType(
+        options?: { requirePlaybackSupport?: boolean; candidates?: readonly string[] },
+    ): string | null {
+        if (typeof MediaRecorder === 'undefined' || MediaRecorder?.isTypeSupported == null) return null;
 
-        const orderedTypes = Object.keys(POSSIBLE_MIME_TYPES) as T[];
+        const orderedTypes = options?.candidates ?? Object.keys(POSSIBLE_MIME_TYPES);
         const recordSupportedTypes = orderedTypes.filter((type) => MediaRecorder.isTypeSupported(type));
         if (recordSupportedTypes.length === 0) return null;
 
@@ -350,8 +450,8 @@ export class VoiceRecorderImpl {
             return recordSupportedTypes[0] ?? null;
         }
 
-        let firstProbably: T | null = null;
-        let firstMaybe: T | null = null;
+        let firstProbably: string | null = null;
+        let firstMaybe: string | null = null;
 
         for (const type of recordSupportedTypes) {
             const playbackSupport = audioElement.canPlayType(type);
@@ -367,6 +467,64 @@ export class VoiceRecorderImpl {
         return firstProbably ?? firstMaybe ?? null;
     }
 
+    /**
+     * Lists the formats `startRecording({ format })` can produce in this browser, using the same selection as
+     * `startRecording`, including `requirePlaybackSupport`. Never asks for permission or opens the microphone.
+     * Returns an empty list when the browser offers no microphone access.
+     */
+    public static async getSupportedFormats(options?: FormatCapabilityOptions): Promise<SupportedFormatsResult> {
+        if (navigator?.mediaDevices?.getUserMedia == null) {
+            // Without microphone access (for example outside a secure context) nothing can be recorded.
+            return { formats: [] };
+        }
+        const formats = (Object.keys(FORMAT_OUTPUTS) as RecordingFormat[]).filter(
+            (format) => VoiceRecorderImpl.selectOutput({ format, requirePlaybackSupport: options?.requirePlaybackSupport }) != null,
+        );
+        return { formats };
+    }
+
+    /** Returns whether `value` is a format this plugin knows. Format names are case-sensitive. */
+    public static isKnownFormat(value: unknown): value is RecordingFormat {
+        return typeof value === 'string' && Object.prototype.hasOwnProperty.call(FORMAT_OUTPUTS, value);
+    }
+
+    /**
+     * Returns whether the type a started recorder reports shows it is not producing `format`: another container,
+     * or another codec. An empty type, or one without codecs, is no evidence either way.
+     */
+    public static contradictsFormat(format: RecordingFormat, recorderMimeType: string | undefined): boolean {
+        if (recorderMimeType == null || recorderMimeType.trim() === '') {
+            return false;
+        }
+        const output = FORMAT_OUTPUTS[format];
+        const container = recorderMimeType.split(';')[0].trim().toLowerCase();
+        if (container !== output.mimeType) {
+            return true;
+        }
+        const codecs = parseCodecsParameter(recorderMimeType);
+        return codecs != null && codecs.toLowerCase() !== output.codecs;
+    }
+
+    /**
+     * Chooses what to record with: for a requested format only its own candidates, otherwise the default list.
+     * Returns `null` when the browser supports none of them.
+     */
+    private static selectOutput(options?: Pick<RecordingOptions, 'format' | 'requirePlaybackSupport'>): RecordingOutput | null {
+        const format = options?.format;
+        const output = format != null ? FORMAT_OUTPUTS[format] : undefined;
+        const probeKey = VoiceRecorderImpl.getSupportedMimeType({
+            requirePlaybackSupport: options?.requirePlaybackSupport,
+            candidates: output?.candidates,
+        });
+        if (probeKey == null) {
+            return null;
+        }
+        if (output != null) {
+            return { probeKey, mimeType: output.mimeType, fileExtension: output.fileExtension };
+        }
+        return { probeKey, mimeType: probeKey, fileExtension: (POSSIBLE_MIME_TYPES[probeKey] ?? '').replace(/^\./, '') };
+    }
+
     /** The recorder of the current session, if any. */
     private get mediaRecorder(): MediaRecorder | null {
         return this.session?.recorder ?? null;
@@ -378,15 +536,19 @@ export class VoiceRecorderImpl {
      * late event from an earlier recording cannot touch a newer one. Stops the microphone if no recorder can be made.
      */
     private createSession(stream: MediaStream, reservation: object, options?: RecordingOptions): RecordingSession {
-        const mimeType = VoiceRecorderImpl.getSupportedMimeType({
-            requirePlaybackSupport: options?.requirePlaybackSupport,
-        });
+        const format = options?.format ?? undefined;
+        const output = VoiceRecorderImpl.selectOutput(options);
         let recorder: MediaRecorder;
         try {
-            if (mimeType == null) {
+            if (output == null) {
                 throw new Error('No supported recording MIME type.');
             }
-            recorder = new MediaRecorder(stream, {mimeType});
+            recorder = new MediaRecorder(
+                stream,
+                format != null
+                    ? {mimeType: output.probeKey, audioBitsPerSecond: FORMAT_OUTPUTS[format].audioBitsPerSecond}
+                    : {mimeType: output.probeKey},
+            );
         } catch (ignore) {
             VoiceRecorderImpl.stopTracks(stream);
             throw failedToRecordError();
@@ -420,21 +582,84 @@ export class VoiceRecorderImpl {
             rejectResult(error);
         };
 
-        recorder.ondataavailable = (event: BlobEvent) => chunks.push(event.data);
-        recorder.onerror = () => fail(failedToRecordError());
+        let resolveStarted: () => void = () => undefined;
+        let rejectStarted: (error: Error) => void = () => undefined;
+        const started = new Promise<void>((resolve, reject) => {
+            resolveStarted = resolve;
+            rejectStarted = reject;
+        });
+        // Only an explicit-format start waits for this; otherwise a rejection must not go unhandled.
+        started.catch(() => undefined);
+
+        /**
+         * The type the browser reports for what it records: set on `start` and by the data it delivers. The recorder's
+         * own `mimeType` is not read at stop, because browsers reset it to the requested type when they stop.
+         */
+        let recordedMimeType = '';
+        const observeMimeType = (type: string | undefined) => {
+            if (type) {
+                recordedMimeType = type;
+            }
+        };
+        const contradictsRequestedFormat = () =>
+            format != null && VoiceRecorderImpl.contradictsFormat(format, recordedMimeType);
+        const discard = () => {
+            if (!ended) {
+                release();
+            }
+            try {
+                if (recorder.state !== 'inactive') {
+                    recorder.stop();
+                }
+            } catch (ignore) {
+                // The recorder is discarded either way; its stop event is ignored because the session has ended.
+            }
+        };
+
+        recorder.onstart = () => {
+            observeMimeType(recorder.mimeType);
+            if (contradictsRequestedFormat()) {
+                // The browser accepted the type but encodes something else: never return a different format.
+                discard();
+                rejectStarted(formatNotSupportedError());
+                return;
+            }
+            resolveStarted();
+        };
+        recorder.ondataavailable = (event: BlobEvent) => {
+            observeMimeType(event.data?.type);
+            chunks.push(event.data);
+        };
+        recorder.onerror = () => {
+            fail(failedToRecordError());
+            rejectStarted(failedToRecordError());
+        };
         recorder.onstop = () => {
             if (ended) {
                 // The watchdog or an error already ended this recording: do not write anything for it.
                 return;
             }
             release();
-            VoiceRecorderImpl.saveRecording(chunks, mimeType, options).then(resolveResult, rejectResult);
+            if (contradictsRequestedFormat()) {
+                // The delivered data is not the requested format: fail instead of returning another format.
+                rejectResult(failedToFetchRecordingError());
+                return;
+            }
+            VoiceRecorderImpl.saveRecording(chunks, output, recordedMimeType, options).then(resolveResult, rejectResult);
         };
-        recorder.start();
+        try {
+            recorder.start();
+        } catch (ignore) {
+            // For example, the browser cannot start the encoder for the chosen type: turn the microphone off again.
+            release();
+            throw failedToRecordError();
+        }
 
         return {
             recorder,
             result,
+            started,
+            discard,
             get stopping() {
                 return stopping;
             },
@@ -448,24 +673,29 @@ export class VoiceRecorderImpl {
         };
     }
 
-    /** Builds the payload of a delivered recording: writes the file or encodes base64, then reads the duration. */
+    /**
+     * Builds the payload of a delivered recording: writes the file or encodes base64, then decodes it for the
+     * duration and channel count. `recorderMimeType` is the type the browser reported while recording, used only
+     * for the codecs.
+     */
     private static async saveRecording(
         chunks: Blob[],
-        mimeType: keyof typeof POSSIBLE_MIME_TYPES,
+        output: RecordingOutput,
+        recorderMimeType: string | undefined,
         options?: RecordingOptions,
     ): Promise<RecordingData> {
         // Keep the type chosen at start: browsers may report recorder.mimeType in another form.
+        const {mimeType, fileExtension} = output;
         const blobVoiceRecording = new Blob(chunks, {type: mimeType});
         if (blobVoiceRecording.size <= 0) {
             throw emptyRecordingError();
         }
 
         try {
-            const fileExtension = (POSSIBLE_MIME_TYPES[mimeType] ?? '').replace(/^\./, '');
             let payload: { uri: string } | { recordDataBase64: Base64String };
             if (options?.directory) {
                 const subDirectory = options.subDirectory?.match(/^\/?(.+[^/])\/?$/)?.[1] ?? '';
-                const path = `${subDirectory}/recording-${new Date().getTime()}${POSSIBLE_MIME_TYPES[mimeType]}`;
+                const path = `${subDirectory}/recording-${new Date().getTime()}.${fileExtension}`;
 
                 const filesystem = VoiceRecorderImpl.getFilesystem();
                 if (filesystem == null) {
@@ -486,13 +716,25 @@ export class VoiceRecorderImpl {
                 payload = {recordDataBase64: await VoiceRecorderImpl.blobToBase64(blobVoiceRecording)};
             }
 
-            const recordingDuration = await getBlobDuration(blobVoiceRecording);
+            const { durationSeconds, channels } = await getBlobAudioInfo(blobVoiceRecording);
+            const msDuration = durationSeconds * 1000;
+            const sizeBytes = blobVoiceRecording.size;
             return {
                 value: {
                     ...payload,
                     mimeType,
                     fileExtension,
-                    msDuration: recordingDuration * 1000,
+                    msDuration,
+                    // A requested format names its codec and was checked at start; otherwise only the recorder's
+                    // own report confirms the codec.
+                    codecs: options?.format != null
+                        ? resolveCodecs(output.probeKey, recorderMimeType)
+                        : parseCodecsParameter(recorderMimeType),
+                    // The decoded rate is the AudioContext's, not the file's, so the encoded rate is unknown.
+                    sampleRate: null,
+                    channels,
+                    averageBitrate: calculateAverageBitrate(sizeBytes, msDuration),
+                    sizeBytes,
                 },
             };
         } catch (error) {

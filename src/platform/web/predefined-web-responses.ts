@@ -26,5 +26,8 @@ export const recordingHasNotStartedError = (): VoiceRecorderError => codedError(
 export const failedToFetchRecordingError = (cause?: unknown): VoiceRecorderError =>
     codedError('FAILED_TO_FETCH_RECORDING', cause);
 
+/** Error for a requested recording format that is unknown or cannot be produced. */
+export const formatNotSupportedError = (): VoiceRecorderError => codedError('FORMAT_NOT_SUPPORTED');
+
 /** Error for browsers that do not support permission queries. */
 export const couldNotQueryPermissionStatusError = (): VoiceRecorderError => codedError('COULD_NOT_QUERY_PERMISSION_STATUS');

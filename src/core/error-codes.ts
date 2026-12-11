@@ -15,6 +15,7 @@ export const VOICE_RECORDER_ERROR_CODES: readonly VoiceRecorderErrorCode[] = [
     'FAILED_TO_FETCH_RECORDING',
     'FAILED_TO_MERGE_RECORDING',
     'COULD_NOT_QUERY_PERMISSION_STATUS',
+    'FORMAT_NOT_SUPPORTED',
 ];
 
 /** Creates an error whose `code` and `message` are the canonical code, optionally keeping the original cause. */
