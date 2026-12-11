@@ -13,7 +13,7 @@
     "url": "https://github.com/independo-gmbh/capacitor-voice-recorder.git"
   },
   "description": "Capacitor plugin for voice recording",
-  "version": "9.1.0-dev.1",
+  "version": "9.1.0",
   "packageManager": "pnpm@11.8.0",
   "devEngines": {
     "runtime": {
