@@ -1,5 +1,7 @@
 package app.independo.capacitorvoicerecorder.core;
 
+import java.util.Objects;
+
 /** Recording payload returned to the bridge layer. */
 public class RecordData {
 
@@ -13,19 +15,27 @@ public class RecordData {
     private String fileExtension;
     /** Recording duration in milliseconds. */
     private int msDuration;
+    /** Properties of the produced audio: codecs, sampleRate, channels, averageBitrate and sizeBytes. */
+    private final RecordingMetadata metadata;
 
-    public RecordData() {}
-
-    public RecordData(String recordDataBase64, int msDuration, String mimeType, String uri) {
-        this(recordDataBase64, msDuration, mimeType, inferFileExtension(mimeType, uri), uri);
+    public RecordData(String recordDataBase64, int msDuration, String mimeType, String uri, RecordingMetadata metadata) {
+        this(recordDataBase64, msDuration, mimeType, inferFileExtension(mimeType, uri), uri, metadata);
     }
 
-    public RecordData(String recordDataBase64, int msDuration, String mimeType, String fileExtension, String uri) {
+    public RecordData(
+        String recordDataBase64,
+        int msDuration,
+        String mimeType,
+        String fileExtension,
+        String uri,
+        RecordingMetadata metadata
+    ) {
         this.recordDataBase64 = recordDataBase64;
         this.msDuration = msDuration;
         this.mimeType = mimeType;
         this.fileExtension = fileExtension;
         this.uri = uri;
+        this.metadata = Objects.requireNonNull(metadata, "metadata");
     }
 
     /** Returns the base64 payload, if present. */
@@ -62,6 +72,11 @@ public class RecordData {
 
     public void setFileExtension(String fileExtension) {
         this.fileExtension = fileExtension;
+    }
+
+    /** Returns the properties of the produced audio. */
+    public RecordingMetadata getMetadata() {
+        return metadata;
     }
 
     /** Returns the file URI, if present. */

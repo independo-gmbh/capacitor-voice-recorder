@@ -24,6 +24,7 @@ const createPlatform = (overrides: Partial<VoiceRecorderPlatform> = {}): VoiceRe
         resumeRecording: jest.fn().mockResolvedValue({ value: true }),
         getCurrentStatus: jest.fn().mockResolvedValue({ status: 'NONE' }),
         getCurrentAmplitude: jest.fn().mockResolvedValue({ value: 0.5 }),
+        getSupportedFormats: jest.fn().mockResolvedValue({ formats: ['m4a'] }),
         ...overrides,
     };
 };
@@ -41,6 +42,7 @@ describe('VoiceRecorderService', () => {
         await service.resumeRecording();
         await service.getCurrentStatus();
         await service.getCurrentAmplitude();
+        await expect(service.getSupportedFormats({ requirePlaybackSupport: false })).resolves.toEqual({ formats: ['m4a'] });
 
         expect(platform.canDeviceVoiceRecord).toHaveBeenCalledTimes(1);
         expect(platform.hasAudioRecordingPermission).toHaveBeenCalledTimes(1);
@@ -50,6 +52,7 @@ describe('VoiceRecorderService', () => {
         expect(platform.resumeRecording).toHaveBeenCalledTimes(1);
         expect(platform.getCurrentStatus).toHaveBeenCalledTimes(1);
         expect(platform.getCurrentAmplitude).toHaveBeenCalledTimes(1);
+        expect(platform.getSupportedFormats).toHaveBeenCalledWith({ requirePlaybackSupport: false });
     });
 
     it('returns the uri without an empty recordDataBase64', async () => {
@@ -61,6 +64,11 @@ describe('VoiceRecorderService', () => {
                     mimeType: 'audio/aac',
                     fileExtension: 'aac',
                     uri: 'file:///tmp/recording.aac',
+                    codecs: 'opus',
+                    sampleRate: null,
+                    channels: 1,
+                    averageBitrate: 1000,
+                    sizeBytes: 5,
                 },
             }),
         });
@@ -73,10 +81,15 @@ describe('VoiceRecorderService', () => {
             mimeType: 'audio/aac',
             fileExtension: 'aac',
             uri: 'file:///tmp/recording.aac',
+            codecs: 'opus',
+            sampleRate: null,
+            channels: 1,
+            averageBitrate: 1000,
+            sizeBytes: 5,
         });
     });
 
-    it('returns recordDataBase64 without uri when no file was written', async () => {
+    it('returns recordDataBase64 without uri, and null for metadata the platform did not report', async () => {
         const platform = createPlatform({
             stopRecording: jest.fn().mockResolvedValue({
                 value: {
@@ -84,6 +97,7 @@ describe('VoiceRecorderService', () => {
                     msDuration: 42,
                     mimeType: 'audio/webm',
                     fileExtension: 'webm',
+                    sizeBytes: 5,
                 },
             }),
         });
@@ -91,11 +105,16 @@ describe('VoiceRecorderService', () => {
 
         const result = await service.stopRecording();
 
-        expect(result.value).toEqual({
+        expect(result.value).toStrictEqual({
             recordDataBase64: 'BASE64',
             msDuration: 42,
             mimeType: 'audio/webm',
             fileExtension: 'webm',
+            codecs: null,
+            sampleRate: null,
+            channels: null,
+            averageBitrate: null,
+            sizeBytes: 5,
         });
     });
 
@@ -138,6 +157,7 @@ describe('VoiceRecorderService error boundary', () => {
         ['resumeRecording', 'FAILED_TO_RECORD'],
         ['getCurrentStatus', 'FAILED_TO_RECORD'],
         ['getCurrentAmplitude', 'FAILED_TO_RECORD'],
+        ['getSupportedFormats', 'DEVICE_CANNOT_VOICE_RECORD'],
     ] as const)('maps an unexpected %s exception to %s and keeps the cause', async (method, code) => {
         const cause = unexpected();
         const platform = createPlatform({ [method]: jest.fn().mockRejectedValue(cause) });

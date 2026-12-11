@@ -4,6 +4,7 @@
  *
  * 1. Without @capacitor/filesystem (it is an optional peer): a base64 recording must compile.
  * 2. With @capacitor/filesystem: passing its `Directory` enum as `RecordingOptions.directory` must compile.
+ * 3. Requesting the m4a format and reading the recording metadata must compile with the expected types.
  *
  * Run after `pnpm run build`. Needs network access to install packages from the npm registry.
  *
@@ -59,6 +60,22 @@ export const record = async (): Promise<string | undefined> => {
 };
 `;
 
+const FORMAT_CONSUMER = `import {VoiceRecorder} from '@independo/capacitor-voice-recorder';
+import type {RecordingFormat, RecordingMetadata} from '@independo/capacitor-voice-recorder';
+
+export const record = async (): Promise<RecordingMetadata> => {
+    const {formats}: {formats: RecordingFormat[]} = await VoiceRecorder.getSupportedFormats({requirePlaybackSupport: true});
+    await VoiceRecorder.startRecording(formats.includes('m4a') ? {format: 'm4a'} : {});
+    const {value} = await VoiceRecorder.stopRecording();
+    const codecs: string | null = value.codecs;
+    const sampleRate: number | null = value.sampleRate;
+    const channels: number | null = value.channels;
+    const averageBitrate: number | null = value.averageBitrate;
+    const sizeBytes: number = value.sizeBytes;
+    return {codecs, sampleRate, channels, averageBitrate, sizeBytes};
+};
+`;
+
 const main = () => {
     if (!fs.existsSync(path.join(REPO_ROOT, 'dist', 'esm', 'index.d.ts'))) {
         console.error('dist/esm/index.d.ts not found; run `pnpm run build` first.');
@@ -86,6 +103,9 @@ const main = () => {
         fs.writeFileSync(path.join(consumerDir, 'base64.ts'), BASE64_CONSUMER);
         typeCheck(consumerDir, 'base64.ts');
         console.log('Consumer types OK without @capacitor/filesystem.');
+        fs.writeFileSync(path.join(consumerDir, 'format.ts'), FORMAT_CONSUMER);
+        typeCheck(consumerDir, 'format.ts');
+        console.log('Consumer types OK for the m4a format and recording metadata.');
 
         npmInstall(`@capacitor/filesystem@${installedVersion('@capacitor/filesystem')}`);
         fs.writeFileSync(path.join(consumerDir, 'filesystem.ts'), FILESYSTEM_CONSUMER);

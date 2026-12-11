@@ -1,7 +1,8 @@
 import { Capacitor } from '@capacitor/core';
 import type { Directory } from '@capacitor/filesystem';
 
-import getBlobDuration from '../../src/platform/web/get-blob-duration';
+import { calculateAverageBitrate } from '../../src/core/recording-metadata';
+import getBlobAudioInfo from '../../src/platform/web/get-blob-duration';
 import { VoiceRecorderImpl } from '../../src/platform/web/VoiceRecorderImpl';
 
 const CACHE = 'CACHE' as Directory;
@@ -16,7 +17,7 @@ const pluginRegistry = (): Record<string, unknown> => (Capacitor as unknown as {
 
 jest.mock('../../src/platform/web/get-blob-duration', () => ({
     __esModule: true,
-    default: jest.fn(async () => 1.5),
+    default: jest.fn(async () => ({ durationSeconds: 1.5, channels: 1 })),
 }));
 
 /** A promise together with the functions that settle it, for holding an async step open in a test. */
@@ -45,28 +46,58 @@ const createMockStream = () => {
 };
 
 /**
- * Stands in for the browser MediaRecorder. Like browsers, `stop()` changes the state at once but dispatches
- * the final `dataavailable` and the `stop` event in a later task, after `stop()` has returned. Set
- * `holdStopEvent` to keep those events back until the test calls `deliverStopEvent()`.
+ * Stands in for the browser MediaRecorder. Like browsers, `start()` dispatches the `start` event in a later task,
+ * after updating `mimeType` to the type actually recorded, and `stop()` changes the state at once but dispatches
+ * the final `dataavailable` and the `stop` event in a later task, then resets `mimeType` to the requested type. Set
+ * `holdStopEvent` to keep the stop events back until the test calls `deliverStopEvent()`.
  */
 class MockMediaRecorder {
     public static isTypeSupported = jest.fn((type: string) => type === 'audio/aac');
     /** Every recorder created in the current test, in creation order. */
     public static instances: MockMediaRecorder[] = [];
+    /** When set, `start()` changes `mimeType` to this value, as a browser that encodes another format would. */
+    public static mimeTypeAfterStart: string | undefined;
+    /** When set, `start()` throws this error, as a browser that cannot start the encoder would. */
+    public static startError: Error | undefined;
+    /** When true, `start()` never dispatches the `start` event. */
+    public static suppressStartEvent = false;
     public state: 'inactive' | 'recording' | 'paused' = 'inactive';
     public stream: { getTracks: () => { stop: () => void }[] };
+    /** Like the browser's `MediaRecorder.mimeType`: the requested type, then the recorded type while recording. */
+    public mimeType: string;
+    /** The options the recorder was created with. */
+    public options: { mimeType?: string; audioBitsPerSecond?: number } | undefined;
     public onerror?: () => void;
+    public onstart?: () => void;
     public onstop?: () => void | Promise<void>;
     public ondataavailable?: (event: { data: Blob }) => void;
     public holdStopEvent = false;
 
-    public constructor(stream: { getTracks: () => { stop: () => void }[] }) {
+    public constructor(
+        stream: { getTracks: () => { stop: () => void }[] },
+        options?: { mimeType?: string; audioBitsPerSecond?: number },
+    ) {
         this.stream = stream;
+        this.options = options;
+        this.mimeType = options?.mimeType ?? '';
         MockMediaRecorder.instances.push(this);
     }
 
     public start(): void {
+        if (MockMediaRecorder.startError) {
+            throw MockMediaRecorder.startError;
+        }
         this.state = 'recording';
+        const mimeTypeAfterStart = MockMediaRecorder.mimeTypeAfterStart;
+        if (MockMediaRecorder.suppressStartEvent) {
+            return;
+        }
+        setTimeout(() => {
+            if (mimeTypeAfterStart !== undefined) {
+                this.mimeType = mimeTypeAfterStart;
+            }
+            this.onstart?.();
+        }, 0);
     }
 
     public stop(): void {
@@ -78,7 +109,8 @@ class MockMediaRecorder {
 
     /** Dispatches the final `dataavailable` and the `stop` event, as the browser does after `stop()`. */
     public deliverStopEvent(): void {
-        this.ondataavailable?.({ data: new Blob(['data'], { type: 'audio/aac' }) });
+        this.ondataavailable?.({ data: new Blob(['data'], { type: this.mimeType }) });
+        this.mimeType = this.options?.mimeType ?? '';
         void this.onstop?.();
     }
 
@@ -298,8 +330,9 @@ describe('VoiceRecorderImpl permissions', () => {
         expect(result).toEqual({ value: true });
     });
 
-    it('falls back to getUserMedia when permissions are unavailable', async () => {
-        const getUserMedia = jest.fn().mockResolvedValue({});
+    it('falls back to getUserMedia when permissions are unavailable and turns the microphone off again', async () => {
+        const stream = createMockStream();
+        const getUserMedia = jest.fn().mockResolvedValue(stream);
         setNavigatorPermissions({});
         setNavigatorMediaDevices({ getUserMedia });
 
@@ -307,10 +340,11 @@ describe('VoiceRecorderImpl permissions', () => {
 
         expect(getUserMedia).toHaveBeenCalled();
         expect(result).toEqual({ value: true });
+        stream.tracks.forEach((track) => expect(track.stop).toHaveBeenCalled());
     });
 
     it('falls back to getUserMedia when navigator.permissions is absent', async () => {
-        const getUserMedia = jest.fn().mockResolvedValue({});
+        const getUserMedia = jest.fn().mockResolvedValue(createMockStream());
         setNavigatorPermissions(undefined);
         setNavigatorMediaDevices({ getUserMedia });
 
@@ -351,18 +385,23 @@ describe('VoiceRecorderImpl permissions', () => {
         hasPermissionSpy.mockRestore();
     });
 
-    it('prompts when permission is not granted', async () => {
+    it('prompts when permission is not granted and turns the microphone off again', async () => {
         const hasPermissionSpy = jest
             .spyOn(VoiceRecorderImpl, 'hasAudioRecordingPermission')
             .mockResolvedValue({ value: false });
-        const getUserMedia = jest.fn().mockResolvedValue({});
+        const stream = createMockStream();
+        const getUserMedia = jest.fn().mockResolvedValue(stream);
         setNavigatorMediaDevices({ getUserMedia });
 
-        const result = await VoiceRecorderImpl.requestAudioRecordingPermission();
+        try {
+            const result = await VoiceRecorderImpl.requestAudioRecordingPermission();
 
-        expect(getUserMedia).toHaveBeenCalled();
-        expect(result).toEqual({ value: true });
-        hasPermissionSpy.mockRestore();
+            expect(getUserMedia).toHaveBeenCalled();
+            expect(result).toEqual({ value: true });
+            stream.tracks.forEach((track) => expect(track.stop).toHaveBeenCalled());
+        } finally {
+            hasPermissionSpy.mockRestore();
+        }
     });
 
     it('canDeviceVoiceRecord honors requirePlaybackSupport=false on web', async () => {
@@ -405,6 +444,10 @@ describe('VoiceRecorderImpl recording flow', () => {
         pluginRegistry().Filesystem = filesystem;
         (global as any).MediaRecorder = MockMediaRecorder as any;
         MockMediaRecorder.instances = [];
+        MockMediaRecorder.mimeTypeAfterStart = undefined;
+        MockMediaRecorder.startError = undefined;
+        MockMediaRecorder.suppressStartEvent = false;
+        MockMediaRecorder.isTypeSupported.mockImplementation((type: string) => type === 'audio/aac');
         (global as any).FileReader = MockFileReader;
         (window as any).AudioContext = MockAudioContext;
         mockCloseAudioContext.mockClear();
@@ -454,6 +497,12 @@ describe('VoiceRecorderImpl recording flow', () => {
         expect(data.value.fileExtension).toBe('aac');
         expect(data.value.msDuration).toBe(1500);
         expect('uri' in data.value).toBe(false);
+        const size = new Blob(['data']).size;
+        expect(data.value.sizeBytes).toBe(size);
+        expect(data.value.channels).toBe(1);
+        expect(data.value.sampleRate).toBeNull();
+        expect(data.value.codecs).toBeNull();
+        expect(data.value.averageBitrate).toBe(calculateAverageBitrate(size, 1500));
 
         expect(await recorder.getCurrentStatus()).toEqual({ status: 'NONE' });
     });
@@ -515,6 +564,12 @@ describe('VoiceRecorderImpl recording flow', () => {
         expect(data.value.mimeType).toBe('audio/aac');
         expect(data.value.fileExtension).toBe('aac');
         expect(data.value.msDuration).toBe(1500);
+        const size = new Blob(['data']).size;
+        expect(data.value.sizeBytes).toBe(size);
+        expect(data.value.channels).toBe(1);
+        expect(data.value.sampleRate).toBeNull();
+        expect(data.value.codecs).toBeNull();
+        expect(data.value.averageBitrate).toBe(calculateAverageBitrate(size, 1500));
     });
 
     it('keeps the MIME type chosen at start when the browser reports it in another form', async () => {
@@ -528,6 +583,7 @@ describe('VoiceRecorderImpl recording flow', () => {
         expect(data.value.uri).toMatch(/^file:\/\/\/cache\/voice\/recording-\d+\.aac$/);
         expect(data.value.mimeType).toBe('audio/aac');
         expect(data.value.fileExtension).toBe('aac');
+        expect(data.value.codecs).toBe('foo');
     });
 
     it('returns normalized current amplitude while recording and zero otherwise', async () => {
@@ -623,7 +679,7 @@ describe('VoiceRecorderImpl recording flow', () => {
     });
 
     it('rejects with FAILED_TO_FETCH_RECORDING when the duration cannot be read', async () => {
-        (getBlobDuration as jest.Mock).mockRejectedValueOnce(new Error('decode failed'));
+        (getBlobAudioInfo as jest.Mock).mockRejectedValueOnce(new Error('decode failed'));
         const recorder = new VoiceRecorderImpl();
 
         await recorder.startRecording();
@@ -780,18 +836,18 @@ describe('VoiceRecorderImpl recording flow', () => {
     });
 
     it('starts the next recording while the previous duration read is pending', async () => {
-        const duration = deferred<number>();
-        (getBlobDuration as jest.Mock).mockReturnValueOnce(duration.promise);
+        const duration = deferred<{ durationSeconds: number; channels: number | null }>();
+        (getBlobAudioInfo as jest.Mock).mockReturnValueOnce(duration.promise);
         const recorder = new VoiceRecorderImpl();
 
         await recorder.startRecording();
-        const durationReads = (getBlobDuration as jest.Mock).mock.calls.length;
+        const durationReads = (getBlobAudioInfo as jest.Mock).mock.calls.length;
         const stopA = recorder.stopRecording();
-        await waitFor(() => (getBlobDuration as jest.Mock).mock.calls.length > durationReads);
+        await waitFor(() => (getBlobAudioInfo as jest.Mock).mock.calls.length > durationReads);
 
         await expect(recorder.startRecording()).resolves.toEqual({ value: true });
 
-        duration.resolve(2);
+        duration.resolve({ durationSeconds: 2, channels: 1 });
         expect((await stopA).value.msDuration).toBe(2000);
         expect((await recorder.stopRecording()).value.msDuration).toBe(1500);
     });
@@ -894,5 +950,382 @@ describe('VoiceRecorderImpl recording flow', () => {
         const recorder = new VoiceRecorderImpl();
 
         await expect(recorder.startRecording()).rejects.toMatchObject({ message: 'FAILED_TO_RECORD', code: 'FAILED_TO_RECORD' });
+    });
+
+    describe('with format m4a', () => {
+        const AAC_IN_MP4 = 'audio/mp4;codecs="mp4a.40.2"';
+
+        const supportTypes = (...types: string[]) =>
+            MockMediaRecorder.isTypeSupported.mockImplementation((type: string) => types.includes(type));
+
+        it('records AAC in MP4 and reports a bare MIME type with the codecs separately', async () => {
+            supportTypes('audio/aac', AAC_IN_MP4);
+            const recorder = new VoiceRecorderImpl();
+
+            await recorder.startRecording({ format: 'm4a' });
+            const data = await recorder.stopRecording();
+
+            expect(MockMediaRecorder.instances[0].mimeType).toBe(AAC_IN_MP4);
+            expect(data.value.mimeType).toBe('audio/mp4');
+            expect(data.value.fileExtension).toBe('m4a');
+            expect(data.value.codecs).toBe('mp4a.40.2');
+        });
+
+        it('names the written file .m4a', async () => {
+            supportTypes(AAC_IN_MP4);
+            const recorder = new VoiceRecorderImpl();
+
+            await recorder.startRecording({ format: 'm4a', directory: CACHE, subDirectory: 'voice' });
+            const data = await recorder.stopRecording();
+
+            expect(data.value.uri).toMatch(/^file:\/\/\/cache\/voice\/recording-\d+\.m4a$/);
+            expect(data.value.mimeType).toBe('audio/mp4');
+        });
+
+        it('accepts the unquoted codecs key', async () => {
+            supportTypes('audio/mp4;codecs=mp4a.40.2');
+            const recorder = new VoiceRecorderImpl();
+
+            await recorder.startRecording({ format: 'm4a' });
+            const data = await recorder.stopRecording();
+
+            expect(MockMediaRecorder.instances[0].mimeType).toBe('audio/mp4;codecs=mp4a.40.2');
+            expect(data.value.mimeType).toBe('audio/mp4');
+            expect(data.value.codecs).toBe('mp4a.40.2');
+        });
+
+        it('does not use the bare audio/mp4 key, whose codec the browser chooses', async () => {
+            supportTypes('audio/mp4', 'audio/aac');
+            const getUserMedia = jest.fn().mockResolvedValue(createMockStream());
+            setNavigatorMediaDevices({ getUserMedia });
+            const recorder = new VoiceRecorderImpl();
+
+            await expect(recorder.startRecording({ format: 'm4a' })).rejects.toMatchObject({
+                message: 'FORMAT_NOT_SUPPORTED',
+                code: 'FORMAT_NOT_SUPPORTED',
+            });
+            expect(getUserMedia).not.toHaveBeenCalled();
+        });
+
+        it('rejects before using the microphone when the browser cannot record MP4, and a default retry works', async () => {
+            supportTypes('audio/webm;codecs=opus');
+            const getUserMedia = jest.fn().mockResolvedValue(createMockStream());
+            setNavigatorMediaDevices({ getUserMedia });
+            const query = jest.fn().mockResolvedValue({ state: 'granted' });
+            setNavigatorPermissions({ query });
+            const recorder = new VoiceRecorderImpl();
+
+            await expect(recorder.startRecording({ format: 'm4a' })).rejects.toMatchObject({
+                message: 'FORMAT_NOT_SUPPORTED',
+                code: 'FORMAT_NOT_SUPPORTED',
+            });
+            expect(getUserMedia).not.toHaveBeenCalled();
+            expect(query).not.toHaveBeenCalled();
+            expect(MockMediaRecorder.instances).toHaveLength(0);
+            expect(await recorder.getCurrentStatus()).toEqual({ status: 'NONE' });
+
+            await expect(recorder.startRecording()).resolves.toEqual({ value: true });
+            expect((await recorder.stopRecording()).value.mimeType).toBe('audio/webm;codecs=opus');
+        });
+
+        it.each(['mp3', 'M4A', ''])('rejects the unknown format %p before anything else', async (format) => {
+            const getUserMedia = jest.fn().mockResolvedValue(createMockStream());
+            setNavigatorMediaDevices({ getUserMedia });
+            delete pluginRegistry().Filesystem;
+            const recorder = new VoiceRecorderImpl();
+
+            await expect(
+                recorder.startRecording({ format: format as never, directory: CACHE }),
+            ).rejects.toMatchObject({ message: 'FORMAT_NOT_SUPPORTED', code: 'FORMAT_NOT_SUPPORTED' });
+            expect(getUserMedia).not.toHaveBeenCalled();
+            expect(await recorder.getCurrentStatus()).toEqual({ status: 'NONE' });
+        });
+
+        it('reports DEVICE_CANNOT_VOICE_RECORD rather than FORMAT_NOT_SUPPORTED when nothing can be recorded', async () => {
+            supportTypes();
+            const recorder = new VoiceRecorderImpl();
+
+            await expect(recorder.startRecording({ format: 'm4a' })).rejects.toMatchObject({
+                code: 'DEVICE_CANNOT_VOICE_RECORD',
+            });
+        });
+
+        it('rejects and releases everything when the started recorder reports another codec', async () => {
+            supportTypes('audio/aac', AAC_IN_MP4);
+            const stream = createMockStream();
+            setNavigatorMediaDevices({ getUserMedia: jest.fn().mockResolvedValueOnce(stream).mockResolvedValue(createMockStream()) });
+            MockMediaRecorder.mimeTypeAfterStart = 'audio/mp4;codecs=opus';
+            const recorder = new VoiceRecorderImpl();
+
+            await expect(recorder.startRecording({ format: 'm4a' })).rejects.toMatchObject({
+                message: 'FORMAT_NOT_SUPPORTED',
+                code: 'FORMAT_NOT_SUPPORTED',
+            });
+            stream.tracks.forEach((track) => expect(track.stop).toHaveBeenCalled());
+            expect(MockMediaRecorder.instances[0].state).toBe('inactive');
+            expect(await recorder.getCurrentStatus()).toEqual({ status: 'NONE' });
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            expect(filesystem.writeFile).not.toHaveBeenCalled();
+
+            MockMediaRecorder.mimeTypeAfterStart = undefined;
+            await expect(recorder.startRecording()).resolves.toEqual({ value: true });
+            expect((await recorder.stopRecording()).value.mimeType).toBe(AAC_IN_MP4);
+        });
+
+        it('requests the m4a capture and encoder preferences', async () => {
+            supportTypes(AAC_IN_MP4);
+            const getUserMedia = jest.fn().mockResolvedValue(createMockStream());
+            setNavigatorMediaDevices({ getUserMedia });
+            const recorder = new VoiceRecorderImpl();
+
+            await recorder.startRecording({ format: 'm4a' });
+
+            expect(getUserMedia).toHaveBeenCalledWith({
+                audio: { channelCount: { ideal: 1 }, sampleRate: { ideal: 44100 } },
+            });
+            expect(MockMediaRecorder.instances[0].options).toEqual({ mimeType: AAC_IN_MP4, audioBitsPerSecond: 64000 });
+            await recorder.stopRecording();
+        });
+
+        it('keeps the browser defaults without a format', async () => {
+            const getUserMedia = jest.fn().mockResolvedValue(createMockStream());
+            setNavigatorMediaDevices({ getUserMedia });
+            const recorder = new VoiceRecorderImpl();
+
+            await recorder.startRecording();
+
+            expect(getUserMedia).toHaveBeenCalledWith({ audio: true });
+            expect(MockMediaRecorder.instances[0].options).toEqual({ mimeType: 'audio/aac' });
+            await recorder.stopRecording();
+        });
+
+        it('turns every microphone stream off when the format check fails without a Permissions API', async () => {
+            supportTypes(AAC_IN_MP4);
+            setNavigatorPermissions(undefined);
+            const permissionStream = createMockStream();
+            const recordingStream = createMockStream();
+            setNavigatorMediaDevices({
+                getUserMedia: jest
+                    .fn()
+                    .mockResolvedValueOnce(permissionStream)
+                    .mockResolvedValueOnce(recordingStream)
+                    .mockResolvedValue(createMockStream()),
+            });
+            MockMediaRecorder.mimeTypeAfterStart = 'audio/mp4;codecs=opus';
+            const recorder = new VoiceRecorderImpl();
+
+            await expect(recorder.startRecording({ format: 'm4a' })).rejects.toMatchObject({ code: 'FORMAT_NOT_SUPPORTED' });
+
+            [...permissionStream.tracks, ...recordingStream.tracks].forEach((track) => expect(track.stop).toHaveBeenCalled());
+            MockMediaRecorder.mimeTypeAfterStart = undefined;
+            await expect(recorder.startRecording()).resolves.toEqual({ value: true });
+            await recorder.stopRecording();
+        });
+
+        it('fails the recording when the delivered data is not the requested format', async () => {
+            supportTypes(AAC_IN_MP4);
+            const recorder = new VoiceRecorderImpl();
+
+            await recorder.startRecording({ format: 'm4a', directory: CACHE });
+            MockMediaRecorder.instances[0].mimeType = 'audio/mp4;codecs=opus';
+
+            await expect(recorder.stopRecording()).rejects.toMatchObject({ code: 'FAILED_TO_FETCH_RECORDING' });
+            expect(filesystem.writeFile).not.toHaveBeenCalled();
+            await expect(recorder.startRecording()).resolves.toEqual({ value: true });
+            await recorder.stopRecording();
+        });
+
+        it('keeps the recorded codecs although the browser resets mimeType at stop', async () => {
+            supportTypes('audio/webm');
+            MockMediaRecorder.mimeTypeAfterStart = 'audio/webm;codecs=opus';
+            const recorder = new VoiceRecorderImpl();
+
+            await recorder.startRecording();
+            const data = await recorder.stopRecording();
+
+            expect(MockMediaRecorder.instances[0].mimeType).toBe('audio/webm');
+            expect(data.value.codecs).toBe('opus');
+        });
+
+        it('rejects and turns the microphone off when the start event does not arrive in time', async () => {
+            supportTypes(AAC_IN_MP4);
+            MockMediaRecorder.suppressStartEvent = true;
+            const stream = createMockStream();
+            setNavigatorMediaDevices({ getUserMedia: jest.fn().mockResolvedValueOnce(stream).mockResolvedValue(createMockStream()) });
+            const recorder = new VoiceRecorderImpl();
+
+            jest.useFakeTimers();
+            try {
+                const start = recorder.startRecording({ format: 'm4a' });
+                const outcome = expect(start).rejects.toMatchObject({ code: 'FAILED_TO_RECORD' });
+                await jest.advanceTimersByTimeAsync(3000);
+                await outcome;
+            } finally {
+                jest.useRealTimers();
+            }
+
+            stream.tracks.forEach((track) => expect(track.stop).toHaveBeenCalled());
+            expect(MockMediaRecorder.instances[0].state).toBe('inactive');
+            MockMediaRecorder.suppressStartEvent = false;
+            await expect(recorder.startRecording()).resolves.toEqual({ value: true });
+            await recorder.stopRecording();
+        });
+
+        it('rejects when the started recorder reports another container', async () => {
+            supportTypes(AAC_IN_MP4);
+            MockMediaRecorder.mimeTypeAfterStart = 'audio/webm;codecs=opus';
+            const recorder = new VoiceRecorderImpl();
+
+            await expect(recorder.startRecording({ format: 'm4a' })).rejects.toMatchObject({ code: 'FORMAT_NOT_SUPPORTED' });
+        });
+
+        it('treats a null format like an omitted one', async () => {
+            const recorder = new VoiceRecorderImpl();
+
+            await recorder.startRecording({ format: null as never });
+            const data = await recorder.stopRecording();
+
+            expect(data.value.mimeType).toBe('audio/aac');
+        });
+
+        it('turns the microphone off when the recorder cannot start', async () => {
+            supportTypes(AAC_IN_MP4);
+            const stream = createMockStream();
+            setNavigatorMediaDevices({ getUserMedia: jest.fn().mockResolvedValue(stream) });
+            MockMediaRecorder.startError = new Error('NotSupportedError');
+            const recorder = new VoiceRecorderImpl();
+
+            await expect(recorder.startRecording({ format: 'm4a' })).rejects.toMatchObject({ code: 'FAILED_TO_RECORD' });
+            stream.tracks.forEach((track) => expect(track.stop).toHaveBeenCalled());
+            expect(await recorder.getCurrentStatus()).toEqual({ status: 'NONE' });
+        });
+
+        it('reports the codecs of a default recording only when the recorder confirms them', async () => {
+            supportTypes('audio/webm;codecs=opus');
+            const recorder = new VoiceRecorderImpl();
+
+            await recorder.startRecording();
+            MockMediaRecorder.instances[0].mimeType = 'audio/webm';
+            const data = await recorder.stopRecording();
+
+            expect(data.value.mimeType).toBe('audio/webm;codecs=opus');
+            expect(data.value.codecs).toBeNull();
+        });
+
+        it('accepts a started recorder that reports MP4 without codecs', async () => {
+            supportTypes(AAC_IN_MP4);
+            MockMediaRecorder.mimeTypeAfterStart = 'audio/mp4';
+            const recorder = new VoiceRecorderImpl();
+
+            await recorder.startRecording({ format: 'm4a' });
+            const data = await recorder.stopRecording();
+
+            expect(data.value.mimeType).toBe('audio/mp4');
+            expect(data.value.codecs).toBe('mp4a.40.2');
+        });
+
+        it('keeps the default MIME type with codec parameters when no format is requested', async () => {
+            supportTypes(AAC_IN_MP4, 'audio/aac');
+            const recorder = new VoiceRecorderImpl();
+
+            await recorder.startRecording();
+            const data = await recorder.stopRecording();
+
+            expect(data.value.mimeType).toBe(AAC_IN_MP4);
+            expect(data.value.fileExtension).toBe('m4a');
+        });
+
+        it('a late stop event of a default recording does not change the next m4a recording', async () => {
+            supportTypes('audio/aac', AAC_IN_MP4);
+            // Playback probing keeps AAC in MP4 out of the default selection, so the two recordings differ.
+            canPlayTypeSpy?.mockImplementation((type: string) => (type === 'audio/aac' ? 'probably' : 'maybe'));
+            const recorder = new VoiceRecorderImpl();
+
+            await recorder.startRecording();
+            const first = MockMediaRecorder.instances[0];
+            first.holdStopEvent = true;
+            const stopA = recorder.stopRecording();
+            first.deliverStopEvent();
+            const dataA = await stopA;
+
+            await recorder.startRecording({ format: 'm4a' });
+            first.deliverStopEvent();
+            const dataB = await recorder.stopRecording();
+
+            expect(dataA.value.mimeType).toBe('audio/aac');
+            expect(dataB.value.mimeType).toBe('audio/mp4');
+            expect(dataB.value.codecs).toBe('mp4a.40.2');
+        });
+    });
+});
+
+describe('VoiceRecorderImpl.getSupportedFormats', () => {
+    const originalMediaRecorder = (global as any).MediaRecorder;
+    const originalMediaDevices = (navigator as any).mediaDevices;
+    const originalPermissions = (navigator as any).permissions;
+    let canPlayType: jest.Mock;
+    let getUserMedia: jest.Mock;
+    let query: jest.Mock;
+
+    const supportTypes = (...types: string[]) => {
+        (global as any).MediaRecorder = { isTypeSupported: jest.fn((type: string) => types.includes(type)) };
+    };
+
+    beforeEach(() => {
+        canPlayType = jest.fn().mockReturnValue('probably');
+        const originalCreateElement = document.createElement.bind(document);
+        jest.spyOn(document, 'createElement').mockImplementation(((tagName: string) =>
+            tagName === 'audio' ? ({ canPlayType } as any) : originalCreateElement(tagName)) as any);
+        getUserMedia = jest.fn();
+        query = jest.fn();
+        setNavigatorMediaDevices({ getUserMedia });
+        setNavigatorPermissions({ query });
+    });
+
+    afterEach(() => {
+        (global as any).MediaRecorder = originalMediaRecorder;
+        setNavigatorMediaDevices(originalMediaDevices);
+        setNavigatorPermissions(originalPermissions);
+        jest.restoreAllMocks();
+        expect(getUserMedia).not.toHaveBeenCalled();
+        expect(query).not.toHaveBeenCalled();
+    });
+
+    it('lists m4a when the browser records AAC in MP4', async () => {
+        supportTypes('audio/mp4;codecs="mp4a.40.2"');
+        await expect(VoiceRecorderImpl.getSupportedFormats()).resolves.toEqual({ formats: ['m4a'] });
+    });
+
+    it('lists nothing when the browser records only WebM', async () => {
+        supportTypes('audio/webm;codecs=opus');
+        await expect(VoiceRecorderImpl.getSupportedFormats()).resolves.toEqual({ formats: [] });
+    });
+
+    it('lists nothing when the browser records only bare audio/mp4', async () => {
+        supportTypes('audio/mp4');
+        await expect(VoiceRecorderImpl.getSupportedFormats()).resolves.toEqual({ formats: [] });
+    });
+
+    it('applies requirePlaybackSupport like startRecording', async () => {
+        supportTypes('audio/mp4;codecs="mp4a.40.2"');
+        canPlayType.mockReturnValue('');
+
+        await expect(VoiceRecorderImpl.getSupportedFormats()).resolves.toEqual({ formats: [] });
+        await expect(VoiceRecorderImpl.getSupportedFormats({ requirePlaybackSupport: true })).resolves.toEqual({ formats: [] });
+        await expect(VoiceRecorderImpl.getSupportedFormats({ requirePlaybackSupport: false })).resolves.toEqual({
+            formats: ['m4a'],
+        });
+    });
+
+    it('lists nothing without microphone access', async () => {
+        supportTypes('audio/mp4;codecs="mp4a.40.2"');
+        setNavigatorMediaDevices(undefined);
+
+        await expect(VoiceRecorderImpl.getSupportedFormats()).resolves.toEqual({ formats: [] });
+    });
+
+    it('lists nothing when MediaRecorder is unavailable', async () => {
+        (global as any).MediaRecorder = undefined;
+        await expect(VoiceRecorderImpl.getSupportedFormats()).resolves.toEqual({ formats: [] });
     });
 });

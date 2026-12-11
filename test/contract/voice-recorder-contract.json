@@ -10,7 +10,8 @@
         "RECORDING_HAS_NOT_STARTED",
         "FAILED_TO_FETCH_RECORDING",
         "FAILED_TO_MERGE_RECORDING",
-        "COULD_NOT_QUERY_PERMISSION_STATUS"
+        "COULD_NOT_QUERY_PERMISSION_STATUS",
+        "FORMAT_NOT_SUPPORTED"
     ],
     "recordData": {
         "fields": [
@@ -21,6 +22,14 @@
             "uri"
         ],
         "absenceConventions": "omit-when-absent",
+        "metadataFields": [
+            "codecs",
+            "sampleRate",
+            "channels",
+            "averageBitrate",
+            "sizeBytes"
+        ],
+        "metadataAbsence": "null-when-unknown",
         "uriFormat": "file://..."
     }
 }

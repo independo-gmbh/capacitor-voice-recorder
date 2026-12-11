@@ -4,9 +4,11 @@ import { VoiceRecorderWebAdapter } from './adapters/VoiceRecorderWebAdapter';
 import type {
   CurrentAmplitude,
   CurrentRecordingStatus,
+  FormatCapabilityOptions,
   GenericResponse,
   RecordingData,
   RecordingOptions,
+  SupportedFormatsResult,
   VoiceRecorderPlugin,
 } from './definitions';
 import { VoiceRecorderService } from './service/VoiceRecorderService';
@@ -59,5 +61,10 @@ export class VoiceRecorderWeb extends WebPlugin implements VoiceRecorderPlugin {
   /** Returns the current input amplitude. */
   public getCurrentAmplitude(): Promise<CurrentAmplitude> {
     return this.service.getCurrentAmplitude();
+  }
+
+  /** Lists the formats the browser can be asked to produce. */
+  public getSupportedFormats(options?: FormatCapabilityOptions): Promise<SupportedFormatsResult> {
+    return this.service.getSupportedFormats(options);
   }
 }

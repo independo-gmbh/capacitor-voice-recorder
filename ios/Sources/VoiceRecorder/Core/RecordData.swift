@@ -13,4 +13,6 @@ struct RecordData {
     public let msDuration: Int
     /// File path or URI to the recorded audio.
     public let uri: String?
+    /// Properties of the produced audio: codecs, sampleRate, channels, averageBitrate and sizeBytes.
+    public let metadata: RecordingMetadata
 }

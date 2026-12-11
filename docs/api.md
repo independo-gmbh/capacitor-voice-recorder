@@ -13,6 +13,7 @@ Generated from the JSDoc comments in `src/definitions.ts`. Run `pnpm docgen` aft
 * [`resumeRecording()`](#resumerecording)
 * [`getCurrentStatus()`](#getcurrentstatus)
 * [`getCurrentAmplitude()`](#getcurrentamplitude)
+* [`getSupportedFormats(...)`](#getsupportedformats)
 * [`addListener('voiceRecordingInterrupted', ...)`](#addlistenervoicerecordinginterrupted-)
 * [`addListener('voiceRecordingInterruptionEnded', ...)`](#addlistenervoicerecordinginterruptionended-)
 * [`removeAllListeners()`](#removealllisteners)
@@ -83,7 +84,9 @@ startRecording(options?: RecordingOptions | undefined) => Promise<GenericRespons
 Starts audio recording.
 On success, the promise will resolve to { value: true }.
 On error, the promise will reject with one of the following error codes:
-"MISSING_PERMISSION", "ALREADY_RECORDING", "MICROPHONE_BEING_USED", "DEVICE_CANNOT_VOICE_RECORD", or "FAILED_TO_RECORD".
+"MISSING_PERMISSION", "ALREADY_RECORDING", "MICROPHONE_BEING_USED", "DEVICE_CANNOT_VOICE_RECORD", "FAILED_TO_RECORD",
+or "FORMAT_NOT_SUPPORTED".
+`FORMAT_NOT_SUPPORTED` means the requested `format` is unknown or this platform or browser cannot produce it.
 On web, `ALREADY_RECORDING` is also returned while another `startRecording` call is still in progress, and after
 `stopRecording` until the browser has handed over the stopped recording (usually a few milliseconds). Await
 `stopRecording` before starting again.
@@ -188,6 +191,29 @@ call crosses the JavaScript/native bridge.
 --------------------
 
 
+### getSupportedFormats(...)
+
+```typescript
+getSupportedFormats(options?: FormatCapabilityOptions | undefined) => Promise<SupportedFormatsResult>
+```
+
+Lists the formats this platform or browser reports it can produce with `startRecording({ format })`.
+This is an advertised capability, not a guarantee that a later recording succeeds.
+
+It never requests permission, never activates the microphone and never creates a temporary recording.
+On web it applies the same selection logic as `startRecording`, including `requirePlaybackSupport`, and
+returns an empty list when `MediaRecorder` or microphone access is unavailable. iOS and Android list `m4a`
+(Android only when the device has an AAC encoder).
+
+| Param         | Type                                                                        | Description                                  |
+| ------------- | --------------------------------------------------------------------------- | -------------------------------------------- |
+| **`options`** | <code><a href="#formatcapabilityoptions">FormatCapabilityOptions</a></code> | Options that affect format selection on web. |
+
+**Returns:** <code>Promise&lt;<a href="#supportedformatsresult">SupportedFormatsResult</a>&gt;</code>
+
+--------------------
+
+
 ### addListener('voiceRecordingInterrupted', ...)
 
 ```typescript
@@ -253,11 +279,12 @@ Interface representing a generic response with a boolean value.
 
 Can be used to specify options for the recording.
 
-| Prop                         | Type                                                              | Description                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| ---------------------------- | ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **`directory`**              | <code><a href="#recordingdirectory">RecordingDirectory</a></code> | The capacitor filesystem directory where the recording should be saved. If not specified, the recording will be stored in a base64 string and returned in the <a href="#recordingdata">`RecordingData`</a> object. On web, this requires `@capacitor/filesystem` to be installed and imported somewhere in the app, so that the Filesystem plugin is registered. Without it, `startRecording` rejects with `FAILED_TO_RECORD`. |
-| **`subDirectory`**           | <code>string</code>                                               | An optional subdirectory in the specified directory where the recording should be saved.                                                                                                                                                                                                                                                                                                                                       |
-| **`requirePlaybackSupport`** | <code>boolean</code>                                              | Whether the web implementation should require the selected recording MIME type to also be playable by the browser's native HTML `&lt;audio&gt;` element. Defaults to `true` on web to reduce cases where `MediaRecorder` reports support for a format but the recorded file cannot be played back in the same browser (observed on some Safari/iOS/WKWebView combinations). Native platforms ignore this option.               |
+| Prop                         | Type                                                              | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| ---------------------------- | ----------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`directory`**              | <code><a href="#recordingdirectory">RecordingDirectory</a></code> | The capacitor filesystem directory where the recording should be saved. If not specified, the recording will be stored in a base64 string and returned in the <a href="#recordingdata">`RecordingData`</a> object. On web, this requires `@capacitor/filesystem` to be installed and imported somewhere in the app, so that the Filesystem plugin is registered. Without it, `startRecording` rejects with `FAILED_TO_RECORD`.                                  |
+| **`subDirectory`**           | <code>string</code>                                               | An optional subdirectory in the specified directory where the recording should be saved.                                                                                                                                                                                                                                                                                                                                                                        |
+| **`requirePlaybackSupport`** | <code>boolean</code>                                              | Whether the web implementation should require the selected recording MIME type to also be playable by the browser's native HTML `&lt;audio&gt;` element. Defaults to `true` on web to reduce cases where `MediaRecorder` reports support for a format but the recorded file cannot be played back in the same browser (observed on some Safari/iOS/WKWebView combinations). Native platforms ignore this option.                                                |
+| **`format`**                 | <code><a href="#recordingformat">RecordingFormat</a></code>       | Output format to produce. When omitted, each platform keeps its current default. When set, a successful result always has exactly this format, and `mimeType` is the bare type (for example `audio/mp4`) with the codec reported in `codecs`. If the platform or browser cannot produce the format, or the value is unknown, `startRecording` rejects with `FORMAT_NOT_SUPPORTED` and leaves the microphone off. Use `getSupportedFormats` to check in advance. |
 
 
 #### RecordingData
@@ -313,6 +340,24 @@ Interface representing the current input amplitude.
 | **`value`** | <code>number</code> | The current input amplitude normalized to the `[0, 1]` range. |
 
 
+#### SupportedFormatsResult
+
+Result of `getSupportedFormats`.
+
+| Prop          | Type                 | Description                                                                                   |
+| ------------- | -------------------- | --------------------------------------------------------------------------------------------- |
+| **`formats`** | <code>'m4a'[]</code> | The formats `startRecording({ format })` can be asked to produce on this platform or browser. |
+
+
+#### FormatCapabilityOptions
+
+Options for `getSupportedFormats`.
+
+| Prop                         | Type                 | Description                                                                                         |
+| ---------------------------- | -------------------- | --------------------------------------------------------------------------------------------------- |
+| **`requirePlaybackSupport`** | <code>boolean</code> | Same meaning as in <a href="#recordingoptions">`RecordingOptions`</a>. Ignored on native platforms. |
+
+
 #### PluginListenerHandle
 
 | Prop         | Type                                      |
@@ -330,6 +375,17 @@ either an enum member (`Directory.Cache`) or the plain string (`'CACHE'`). The p
 apps that only record to base64 do not need `@capacitor/filesystem` installed.
 
 <code>'DOCUMENTS' | 'DATA' | 'LIBRARY' | 'CACHE' | 'EXTERNAL' | 'EXTERNAL_STORAGE' | 'EXTERNAL_CACHE' | 'LIBRARY_NO_CLOUD' | 'TEMPORARY'</code>
+
+
+#### RecordingFormat
+
+Output format that `startRecording` can be asked to produce.
+
+- `m4a`: AAC-LC (`mp4a.40.2`) in an MP4 container, file extension `m4a`, MIME type `audio/mp4`.
+  The container and codec are guaranteed. The plugin targets 44.1 kHz, mono and 64 kbps, but the actual
+  sample rate, channel count and bitrate may differ by platform; see `RecordingMetadata` for the actual values.
+
+<code>'m4a'</code>
 
 
 #### RecordingValue

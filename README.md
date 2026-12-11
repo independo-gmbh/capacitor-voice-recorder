@@ -108,7 +108,7 @@ Version 9 requires Capacitor 9, raises the platform minimums and changes the res
 ## API
 
 The plugin exposes permission checks, recording control (`startRecording`, `pauseRecording`, `resumeRecording`,
-`stopRecording`), status and amplitude queries, and interruption events. See the [API reference](docs/api.md) for every
+`stopRecording`), status and amplitude queries, format capabilities (`getSupportedFormats`), and interruption events. See the [API reference](docs/api.md) for every
 method, option and type.
 
 
@@ -122,7 +122,8 @@ event fires. When the interruption ends, the `voiceRecordingInterruptionEnded` e
 `INTERRUPTED` until you call `resumeRecording()` or `stopRecording()`. Web does not provide interruption handling.
 
 If interruptions occur on iOS, recordings are segmented and merged when you stop. iOS recordings are normalized to an
-M4A container with MIME type `audio/mp4` for consistent output across interrupted and non-interrupted sessions.
+M4A container with MIME type `audio/mp4` for consistent output across interrupted and non-interrupted sessions. Every
+segment uses the settings chosen when the recording started.
 
 ### Web constraints
 
@@ -168,17 +169,64 @@ await VoiceRecorder.startRecording({
 
 ## Format and MIME type
 
-The plugin returns the recording in one of several possible formats. The actual MIME type depends on the platform and
-browser capabilities.
+### Default format
 
-- Android: `audio/aac`
-- iOS: `audio/mp4` (M4A container)
+Without the `format` option, each platform records in its own default format:
+
+- Android: AAC in an ADTS stream, `audio/aac`, extension `aac`. An ADTS file stays readable if the app dies while
+  recording.
+- iOS: AAC in an MP4 container, `audio/mp4`, extension `m4a`.
 - Web: first supported MIME type from the plugin's ordered list, with a default preference for formats that are
-  reported as playable by the browser `<audio>` element (in addition to `MediaRecorder` support)
+  reported as playable by the browser `<audio>` element (in addition to `MediaRecorder` support). `mimeType` is the
+  type the recorder was created with and can include codec parameters, for example `audio/webm;codecs=opus`.
 
-Because not all devices and browsers support the same formats, recordings may not be playable everywhere. If you need
-consistent playback across targets, convert recordings to a single format outside this plugin. The plugin focuses on
-recording only and does not perform format conversion.
+### Requesting m4a
+
+To get the same format on every platform, pass `format: 'm4a'`. A successful recording is then always AAC-LC in an MP4
+container, with `mimeType` `audio/mp4` and `fileExtension` `m4a`. The plugin targets 44.1 kHz, mono and 64 kbps; the
+actual sample rate, channel count and bitrate can differ by platform and are reported in the result.
+
+| Platform                                         | `m4a`                                         |
+|--------------------------------------------------|-----------------------------------------------|
+| iOS                                              | Supported                                     |
+| Android                                          | Supported when the device has an AAC encoder  |
+| Safari 14.1+ (macOS and iOS)                     | Supported                                     |
+| Chrome and Edge                                  | Supported on builds that record AAC           |
+| Firefox                                          | Rejected with `FORMAT_NOT_SUPPORTED`          |
+
+When the format cannot be produced, or the value is unknown, `startRecording()` rejects with `FORMAT_NOT_SUPPORTED`
+and leaves the microphone off, and you can retry without `format`. Use `getSupportedFormats()` to check in advance; it
+never asks for permission or turns on the microphone.
+
+```typescript
+const {formats} = await VoiceRecorder.getSupportedFormats();
+await VoiceRecorder.startRecording(formats.includes('m4a') ? {format: 'm4a'} : {});
+```
+
+### Recording metadata
+
+Every result also reports `codecs`, `sampleRate`, `channels`, `averageBitrate` and `sizeBytes`. They are read on a
+best-effort basis: a value that cannot be determined reliably is `null`, and a failure to read them never fails the
+recording. On web, `sampleRate` is always `null`, because the browser resamples decoded audio. `averageBitrate` is `null`
+when the duration is zero. Otherwise it is computed as follows:
+
+- **iOS:** from the encoded audio alone, container overhead excluded. `AVAudioRecorder` reserves about 57 KB of padding
+  in every file, so `sizeBytes` is about 57 KB larger than the audio. For a 3-second m4a recording, the whole-file
+  average would be about 210 kbit/s, while the audio itself is about 61 kbit/s. If the audio data size cannot be read,
+  `averageBitrate` falls back to the whole-file average.
+- **Android and web:** the average over the whole file, container overhead included. The overhead is small: about
+  3 KB for Android m4a, and 7 bytes per AAC frame (about 5%) for Android's default ADTS output.
+
+With `format` set, `mimeType` is the bare type. To get the full type for `<source type>` or `canPlayType`, combine it
+with `codecs`:
+
+```typescript
+const {mimeType, codecs} = result.value;
+const fullType = codecs ? `${mimeType}; codecs="${codecs}"` : mimeType;
+```
+
+Without `format`, formats differ between devices and browsers, so a recording may not play everywhere. The plugin does
+not convert between formats.
 
 ## Playback
 
@@ -230,6 +278,7 @@ try {
 | `FAILED_TO_MERGE_RECORDING`         | iOS               | Interrupted recording segments failed to merge.                                 |
 | `MICROPHONE_BEING_USED`             | Android           | The microphone is busy or held by another app.                                  |
 | `COULD_NOT_QUERY_PERMISSION_STATUS` | Web               | Permissions API is unavailable.                                                 |
+| `FORMAT_NOT_SUPPORTED`              | iOS, Android, Web | The requested `format` is unknown or cannot be produced here.                   |
 
 ## Origins and credit
 

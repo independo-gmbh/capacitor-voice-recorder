@@ -13,6 +13,7 @@ public final class ErrorCodes {
     public static final String FAILED_TO_FETCH_RECORDING = "FAILED_TO_FETCH_RECORDING";
     public static final String FAILED_TO_MERGE_RECORDING = "FAILED_TO_MERGE_RECORDING";
     public static final String COULD_NOT_QUERY_PERMISSION_STATUS = "COULD_NOT_QUERY_PERMISSION_STATUS";
+    public static final String FORMAT_NOT_SUPPORTED = "FORMAT_NOT_SUPPORTED";
 
     private ErrorCodes() {}
 }

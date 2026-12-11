@@ -3,11 +3,17 @@ package app.independo.capacitorvoicerecorder.service;
 import app.independo.capacitorvoicerecorder.adapters.PermissionChecker;
 import app.independo.capacitorvoicerecorder.adapters.RecorderAdapter;
 import app.independo.capacitorvoicerecorder.adapters.RecorderPlatform;
+import app.independo.capacitorvoicerecorder.core.AudioTrackInfo;
 import app.independo.capacitorvoicerecorder.core.CurrentRecordingStatus;
 import app.independo.capacitorvoicerecorder.core.ErrorCodes;
 import app.independo.capacitorvoicerecorder.core.RecordData;
+import app.independo.capacitorvoicerecorder.core.OutputSpec;
 import app.independo.capacitorvoicerecorder.core.RecordOptions;
+import app.independo.capacitorvoicerecorder.core.RecordingFormat;
+import app.independo.capacitorvoicerecorder.core.RecordingMetadata;
 import java.io.File;
+import java.util.ArrayList;
+import java.util.List;
 
 /** Service layer that orchestrates recording operations. */
 public class VoiceRecorderService {
@@ -34,6 +40,20 @@ public class VoiceRecorderService {
         return permissionChecker.hasAudioPermission();
     }
 
+    /** Lists the formats that can be requested; empty when the device cannot record. */
+    public List<RecordingFormat> getSupportedFormats() {
+        List<RecordingFormat> formats = new ArrayList<>();
+        if (!platform.canDeviceVoiceRecord()) {
+            return formats;
+        }
+        for (RecordingFormat format : RecordingFormat.values()) {
+            if (platform.isFormatSupported(format)) {
+                formats.add(format);
+            }
+        }
+        return formats;
+    }
+
     /** Starts a recording session or throws a service exception. */
     public void startRecording(
         RecordOptions options,
@@ -42,6 +62,10 @@ public class VoiceRecorderService {
     ) throws VoiceRecorderServiceException {
         if (!platform.canDeviceVoiceRecord()) {
             throw new VoiceRecorderServiceException(ErrorCodes.DEVICE_CANNOT_VOICE_RECORD);
+        }
+
+        if (options.format() != null && !platform.isFormatSupported(options.format())) {
+            throw new VoiceRecorderServiceException(ErrorCodes.FORMAT_NOT_SUPPORTED);
         }
 
         if (!permissionChecker.hasAudioPermission()) {
@@ -91,7 +115,16 @@ public class VoiceRecorderService {
             }
 
             int duration = platform.getDurationMs(recordedFile);
-            RecordData recordData = new RecordData(recordDataBase64, duration, "audio/aac", "aac", uri);
+            OutputSpec spec = OutputSpec.forFormat(options.format());
+            AudioTrackInfo track = inspectTrackOrNull(recordedFile);
+            if (options.format() != null && contradictsAacLc(track)) {
+                // Evidence that the requested format was not produced: never return a different format, and do not
+                // leave the wrong file behind in the caller's directory either.
+                recorder.deleteOutputFile();
+                throw new VoiceRecorderServiceException(ErrorCodes.FAILED_TO_FETCH_RECORDING);
+            }
+            RecordingMetadata metadata = RecordingMetadata.from(track, recordedFile.length(), duration, spec);
+            RecordData recordData = new RecordData(recordDataBase64, duration, spec.mimeType(), spec.fileExtension(), uri, metadata);
             boolean hasBase64 = recordDataBase64 != null && !recordDataBase64.isEmpty();
             boolean hasUri = uri != null && !uri.isEmpty();
             if ((!hasBase64 && !hasUri) || recordData.getMsDuration() < 0) {
@@ -108,6 +141,29 @@ public class VoiceRecorderService {
                 recorder.deleteOutputFile();
             }
             recorder = null;
+        }
+    }
+
+    /** Returns whether the track shows a codec other than AAC-LC. A track that states nothing is no evidence. */
+    private static boolean contradictsAacLc(AudioTrackInfo track) {
+        if (track == null) {
+            return false;
+        }
+        if (track.mime() != null && !track.isAac()) {
+            return true;
+        }
+        return track.aacProfile() != null && track.aacProfile() != AudioTrackInfo.AAC_LC_PROFILE;
+    }
+
+    /**
+     * Reads the audio track properties on a best-effort basis: a failure leaves them unknown instead of failing the
+     * recording, whose file is deleted when an exception leaves {@link #stopRecording()}.
+     */
+    private AudioTrackInfo inspectTrackOrNull(File recordedFile) {
+        try {
+            return platform.inspectTrack(recordedFile);
+        } catch (Exception ignore) {
+            return null;
         }
     }
 

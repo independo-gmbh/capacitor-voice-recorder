@@ -51,13 +51,25 @@ class CustomMediaRecorder: RecorderAdapter {
     /// Callback invoked when interruptions end.
     var onInterruptionEnded: (() -> Void)?
 
-    /// Recorder settings used for all segments.
-    private let settings: [String: Any] = [
-        AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
-        AVSampleRateKey: 44100,
-        AVNumberOfChannelsKey: 1,
-        AVEncoderAudioQualityKey: AVAudioQuality.high.rawValue
-    ]
+    /// Target bitrate of an m4a recording in bits per second.
+    static let m4aBitRate = 64000
+
+    /// Recorder settings chosen at start and used for every segment of the recording.
+    private var settings: [String: Any] = CustomMediaRecorder.settings(for: nil)
+
+    /// Returns the recorder settings for `format`: AAC, 44.1 kHz, mono, plus a pinned bitrate for m4a.
+    static func settings(for format: RecordingFormat?) -> [String: Any] {
+        var settings: [String: Any] = [
+            AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
+            AVSampleRateKey: 44100,
+            AVNumberOfChannelsKey: 1,
+            AVEncoderAudioQualityKey: AVAudioQuality.high.rawValue
+        ]
+        if format == .m4a {
+            settings[AVEncoderBitRateKey] = m4aBitRate
+        }
+        return settings
+    }
 
     init(
         audioSessionProvider: @escaping () -> AudioSessionProtocol = { AVAudioSession.sharedInstance() },
@@ -94,8 +106,11 @@ class CustomMediaRecorder: RecorderAdapter {
 
     /// Starts recording audio and prepares the session.
     public func startRecording(recordOptions: RecordOptions?) -> Bool {
+        // Forget earlier segments first: a failed start deletes only files that this start created.
+        audioFileSegments = []
         do {
             options = recordOptions
+            settings = CustomMediaRecorder.settings(for: recordOptions?.format)
             recordingSession = audioSessionProvider()
             originalRecordingSessionCategory = recordingSession.category
             try recordingSession.setCategory(AVAudioSession.Category.playAndRecord)
@@ -107,12 +122,37 @@ class CustomMediaRecorder: RecorderAdapter {
             audioRecorder = try audioRecorderFactory(baseAudioFilePath, settings)
             audioRecorder.isMeteringEnabled = true
             setupInterruptionHandling()
-            audioRecorder.record()
+            guard audioRecorder.record() else {
+                rollBackFailedStart()
+                return false
+            }
             status = CurrentRecordingStatus.RECORDING
             return true
         } catch {
+            rollBackFailedStart()
             return false
         }
+    }
+
+    /// Undoes a start that failed part-way: restores the audio session and removes any incomplete output, so a
+    /// retry, for example with the default format, starts clean.
+    private func rollBackFailedStart() {
+        removeInterruptionHandling()
+        audioRecorder?.stop()
+        audioRecorder = nil
+        if let recordingSession = recordingSession {
+            try? recordingSession.setActive(false, options: [])
+            if let originalCategory = originalRecordingSessionCategory {
+                try? recordingSession.setCategory(originalCategory)
+            }
+        }
+        for segment in audioFileSegments {
+            try? FileManager.default.removeItem(at: segment)
+        }
+        audioFileSegments = []
+        originalRecordingSessionCategory = nil
+        recordingSession = nil
+        status = CurrentRecordingStatus.NONE
     }
 
     /// Stops recording and merges segments if needed.
